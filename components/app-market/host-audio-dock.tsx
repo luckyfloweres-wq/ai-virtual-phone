@@ -32,6 +32,27 @@ function formatTime(seconds: number): string {
 
 export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
   const snapshot = useSyncExternalStore(subscribeHostAudio, getHostAudioSnapshot, getHostAudioSnapshot);
+
+  // 自查用：把声道状态写到 <html data-host-audio>，方便在页面上直接看播放器到底有没有活。
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const write = () => {
+      const payload = JSON.stringify(snapshot.sessions.map(item => ({
+        key: item.key,
+        playing: item.playing,
+        title: item.title,
+        t: Math.round(item.currentTime),
+        d: Math.round(item.duration),
+      })));
+      if (document.documentElement.dataset.hostAudio !== payload) {
+        document.documentElement.dataset.hostAudio = payload;
+      }
+    };
+    write();
+    const timer = window.setInterval(write, 1000);
+    return () => window.clearInterval(timer);
+  }, [snapshot]);
+
   const visible = hiddenAppId
     ? snapshot.sessions.filter(item => item.appId !== hiddenAppId)
     : snapshot.sessions;
