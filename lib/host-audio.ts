@@ -252,21 +252,47 @@ export function stopHostAudioByKey(key: string): void {
 
 // iOS 的播放解锁按元素记账：在用户手势窗口里让元素静音播一次，之后程序化
 // play() 才不会被自动播放策略拦截。元素长期复用后这个标记也一直有效。
+//
+// 注意：这个函数会被 window 上的 pointerdown/touchend 反复调用（宿主任何一次
+// 点击都会走到）。所以必须在第一行就挡住"元素里已经有真东西在放"的情况——
+// 否则一次点击会把 src 换成静音 wav，正在播的歌当场断掉、声道也空了。
 export function unlockHostAudioEl(el: HTMLAudioElement): void {
   if (el.dataset.unlocked === "1") return;
+  if (el.src) {
+    // 已经有音频装载着（正播、暂停中、或刚设好 src 还没起播）：一律不碰。
+    el.dataset.unlocked = "1";
+    return;
+  }
+  el.dataset.unlocked = "1";
   try {
     el.muted = true;
     el.src = HOST_AUDIO_UNLOCK_WAV;
     const p = el.play();
     if (p && typeof p.then === "function") {
       p.then(() => {
-        try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
+        // 期间 APP 可能已经换上真音源了：只收拾自己那次静音播放。
+        if (el.src === HOST_AUDIO_UNLOCK_WAV) {
+          try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
+        }
         el.muted = false;
-        el.dataset.unlocked = "1";
       }).catch(() => { el.muted = false; });
     } else {
       el.muted = false;
-      el.dataset.unlocked = "1";
     }
   } catch { /* 解锁失败不阻断，播放时 APP 侧还有回落 */ }
+}
+
+/**
+ * 把某条声道静音并卸下音源，但保留播放元素（下次播放继续复用，
+ * iOS 的解锁记账和音量设置都不丢）。
+ */
+export function clearHostAudio(appId: string, channel?: HostAudioChannelName): void {
+  for (const entry of Array.from(channels.values())) {
+    if (entry.appId !== appId) continue;
+    if (channel && entry.channel !== channel) continue;
+    const settle = entry.settle;
+    resetHostAudioChannel(entry);
+    settle?.();
+  }
+  rebuildSnapshot();
 }

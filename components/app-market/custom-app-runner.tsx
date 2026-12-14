@@ -85,6 +85,7 @@ import {
   writeCustomAppWorld,
 } from "@/lib/custom-app-host-api";
 import {
+  clearHostAudio,
   detachHostAudioChannels,
   debugLog,
   getHostAudioChannel,
@@ -875,6 +876,7 @@ export function CustomAppRunner({
       window.removeEventListener("pointerdown", unlockAll);
       window.removeEventListener("touchend", unlockAll);
       // voice 声道不在这里停：APP 关了歌还要响，由桌面浮条 HostAudioDock 收口。
+      debugLog("unmount runner", app.id);
       detachHostAudioChannels(app.id);
       for (const url of objectUrls) {
         try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -1352,6 +1354,7 @@ export function CustomAppRunner({
       const volume = Number(record.volume);
       el.volume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
       el.src = src;
+      debugLog("play", entry.key, nowPlayingTitle, src.slice(0, 20));
       if (el.loop) {
         try { await el.play(); } catch (err) {
           resetHostAudioChannel(entry);
@@ -1444,7 +1447,9 @@ export function CustomAppRunner({
     }
     if (action === "voice.stopPlayback") {
       requirePermission("voice.tts");
-      stopHostAudio(app.id, normalizeHostAudioChannelName(record.channel));
+      // 只卸音源、不销毁元素：APP 每换一首歌都会先 stopPlayback 再 play，
+      // 元素留着，iOS 的解锁记账和音量才不会被一次次重置。
+      clearHostAudio(app.id, normalizeHostAudioChannelName(record.channel));
       return { ok: true };
     }
     if (action === "voice.pausePlayback") {
