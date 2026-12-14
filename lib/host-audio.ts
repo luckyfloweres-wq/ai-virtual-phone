@@ -41,8 +41,38 @@ export type HostAudioSnapshot = {
 
 const HOST_AUDIO_UNLOCK_WAV = "data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA";
 
+// 排查用：localStorage 里把 ai-phone-debug-audio 设为 "1"，控制台会打播放器的全流程。
+export function debugLog(...args: unknown[]): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage.getItem("ai-phone-debug-audio") === "1") {
+      console.info("[host-audio]", ...args);
+    }
+  } catch { /* ignore */ }
+}
+
 const channels = new Map<string, HostAudioChannel>();
 const listeners = new Set<() => void>();
+
+// 控制台自查用：window.__hostAudio.dump() 看当前每一条声道的真实状态。
+if (typeof window !== "undefined") {
+  (window as unknown as Record<string, unknown>).__hostAudio = {
+    dump: () => Array.from(channels.values()).map(c => ({
+      key: c.key,
+      title: c.title,
+      hasSrc: Boolean(c.el.src),
+      srcPrefix: c.el.src.slice(0, 24),
+      paused: c.el.paused,
+      ended: c.el.ended,
+      muted: c.el.muted,
+      volume: c.el.volume,
+      currentTime: c.el.currentTime,
+      duration: c.el.duration,
+      readyState: c.el.readyState,
+      error: c.el.error ? `${c.el.error.code}:${c.el.error.message}` : null,
+    })),
+    unlocked: () => Array.from(channels.values()).map(c => Boolean(c.el.dataset.unlocked)),
+  };
+}
 
 let snapshot: HostAudioSnapshot = { sessions: [] };
 const EMPTY_SNAPSHOT: HostAudioSnapshot = { sessions: [] };
@@ -85,8 +115,7 @@ function rebuildSnapshot(): void {
   }
 }
 
-export function subscribeHostAudio(listener: () => void): () => void {
-  listeners.add(listener);
+export function subscribeHostAudio(listener: () => void): () => void {  listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
@@ -123,6 +152,7 @@ export function getHostAudioChannel(appId: string, appName: string, channel: Hos
     entry = { key, appId, appName, channel, title: "", el, settle: null, objectUrl: null };
     wireChannel(entry);
     channels.set(key, entry);
+    debugLog("create channel", key, "appName:", appName);
   } else {
     entry.appName = appName;
   }
@@ -149,6 +179,7 @@ export function resetHostAudioChannel(entry: HostAudioChannel): void {
 export function cleanupHostAudioChannel(entry: HostAudioChannel): void {
   resetHostAudioChannel(entry);
   if (channels.get(entry.key) === entry) channels.delete(entry.key);
+  debugLog("cleanup channel", entry.key);
   rebuildSnapshot();
 }
 
@@ -176,6 +207,7 @@ export function stopAllHostAudio(): void {
  * 背景音一直挂在后台。
  */
 export function detachHostAudioChannels(appId: string): void {
+  debugLog("detach", appId, "channels:", Array.from(channels.values()).map(c => `${c.key}|src=${c.el.src ? "yes" : "no"}|paused=${c.el.paused}`));
   for (const entry of Array.from(channels.values())) {
     if (entry.appId !== appId) continue;
     if (entry.channel !== "ambience") continue;
