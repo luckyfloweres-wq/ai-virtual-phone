@@ -34,9 +34,12 @@ function formatTime(seconds: number): string {
 export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
   const snapshot = useSyncExternalStore(subscribeHostAudio, getHostAudioSnapshot, getHostAudioSnapshot);
 
-  // 自查用：把声道状态写到 <html data-host-audio>，方便在页面上直接看播放器到底有没有活。
+  // 自查用（默认关闭）：localStorage 里 ai-phone-debug-audio=1 时，把声道状态写到 <html data-host-audio>。
   useEffect(() => {
     if (typeof document === "undefined") return;
+    try {
+      if (window.localStorage.getItem("ai-phone-debug-audio") !== "1") return;
+    } catch { return; }
     const write = () => {
       const payload = JSON.stringify(snapshot.sessions.map(item => ({
         key: item.key,
