@@ -1599,8 +1599,8 @@
    加 data-expanded="1" 展开。默认贴右下角，拖动后改用 left/top 定位。 */
 .host-audio-dock {
   position: absolute;
-  right: 14px;
-  bottom: 104px;
+  right: 16px;
+  bottom: 118px;
   z-index: 40;
   box-sizing: border-box;
   width: 66px;
@@ -1697,8 +1697,8 @@
 .host-audio-dock-center {
   position: relative;
   z-index: 2;
-  width: 24px;
-  height: 24px;
+  width: 27px;
+  height: 27px;
   border-radius: 50%;
   overflow: hidden;
   display: flex;
