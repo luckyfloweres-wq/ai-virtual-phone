@@ -780,6 +780,43 @@ function PaymentRequestBubble({ msg, charName, userName, onShowDetail }: {
 
 // ── Custom App Card ─────────────────────────────
 
+/** 卡片点开时把卡片内容本身带给 APP，APP 才能自己还原出「这首歌/这条订单」 */
+function launchCardData(layout: unknown): Record<string, unknown> | null {
+    if (!layout || typeof layout !== "object") return null;
+    const src = layout as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(src)) {
+        if (key === "html" || key === "actions" || key === "sections") continue;
+        if (typeof value === "string") {
+            if (value.trim()) out[key] = value.slice(0, 600);
+        } else if (typeof value === "number" || typeof value === "boolean") {
+            out[key] = value;
+        } else if (value && typeof value === "object") {
+            try {
+                const json = JSON.stringify(value);
+                if (json.length <= 2000) out[key] = JSON.parse(json);
+            } catch {
+                // 忽略不可序列化字段
+            }
+        }
+    }
+    const sections = Array.isArray(src.sections) ? src.sections : [];
+    if (sections.length) {
+        out.sections = sections.slice(0, 4).map(section => {
+            const s = cardRecord(section);
+            return {
+                title: cardText(s.title, 80),
+                text: cardText(s.text, 300),
+                rows: (Array.isArray(s.rows) ? s.rows : []).slice(0, 8).map(row => {
+                    const r = cardRecord(row);
+                    return { label: cardText(r.label, 40), value: cardText(r.value, 200) };
+                }).filter(row => row.label || row.value),
+            };
+        });
+    }
+    return Object.keys(out).length ? out : null;
+}
+
 function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; characterId?: string; characterName?: string }) {
     const d = msg.mediaData;
     const appName = d?.appName || "APP";
@@ -813,6 +850,7 @@ function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; 
                     directiveLabel: d.appDirectiveLabel,
                     directiveArgs: d.appDirectiveArgs,
                     directiveRaw: d.appDirectiveRaw,
+                    cardData: launchCardData(d?.appCardLayout),
                     sceneId: d.appSceneId,
                     sceneTag: d.appSceneTag,
                     appTags: d.appTags,
