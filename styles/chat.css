@@ -2053,7 +2053,9 @@
    否则卡片自带的圆角外面会多出一圈白边（白框里套一张卡）。 */
 .chat-app-custom-card {
   position: relative;
-  width: min(272px, calc(100vw - 96px));
+  /* 比气泡窄一点，别顶到头像 */
+  width: min(244px, calc(100vw - 132px));
+  max-width: 100%;
   border-radius: 0;
   overflow: visible;
   border: 0;
@@ -2094,6 +2096,16 @@
 
 .chat-app-custom-card.is-glass:active {
   transform: scale(0.985);
+}
+
+/* 透明点击层：盖在 iframe 之上，保证整块卡片到处都能点（不只是边框） */
+.chat-app-custom-card.is-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: auto;
 }
 
 .chat-app-custom-card.is-glass::after {
