@@ -4814,7 +4814,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
               <QuickActionFloat />
               <MascotFloat />
               {/* APP 关掉后仍在播的音频在这里收口：可拖动、可暂停、可关掉 */}
-              <HostAudioDock onOpenApp={(appId) => activateCustomApp(appId)} />
+              <HostAudioDock
+                hiddenAppId={activeApp ? (getCustomAppForIcon(activeApp)?.id ?? null) : null}
+                onOpenApp={(appId) => activateCustomApp(appId)}
+              />
               {/* 预览弹窗宿主：独立于桌宠的展开/收起状态，否则桌宠收成小球时弹不出来 */}
               <MascotPreviewHost />
 

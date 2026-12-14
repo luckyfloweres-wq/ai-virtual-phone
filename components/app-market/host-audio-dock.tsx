@@ -13,6 +13,8 @@ import {
 
 type HostAudioDockProps = {
   onOpenApp?: (appId: string) => void;
+  /** 正在前台的 APP：它自己的界面里已有播放控制，这里就不再叠一条浮条。 */
+  hiddenAppId?: string | null;
 };
 
 type DockPosition = { x: number; y: number };
@@ -28,9 +30,12 @@ function formatTime(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export function HostAudioDock({ onOpenApp }: HostAudioDockProps) {
+export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
   const snapshot = useSyncExternalStore(subscribeHostAudio, getHostAudioSnapshot, getHostAudioSnapshot);
-  const session = snapshot.sessions.find(item => item.playing) ?? snapshot.sessions[0] ?? null;
+  const visible = hiddenAppId
+    ? snapshot.sessions.filter(item => item.appId !== hiddenAppId)
+    : snapshot.sessions;
+  const session = visible.find(item => item.playing) ?? visible[0] ?? null;
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
