@@ -3,6 +3,7 @@
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
+import { isPairPrivateSession, buildPairPrivateTitle } from "@/lib/pair-private-chat";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
@@ -603,6 +604,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     stickerCharacterIds?: string[];
     isGroup: boolean;
     isSpectator: boolean;
+    /** 两人会话按私聊说话，占位文案不提「群」 */
+    pairPrivate?: boolean;
     muteUntilMs: number;
     isGenerating: boolean;
     theaterMode: boolean;
@@ -634,6 +637,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     stickerCharacterIds,
     isGroup,
     isSpectator,
+    pairPrivate,
     muteUntilMs,
     isGenerating,
     theaterMode,
@@ -812,7 +816,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                 className="chat-input-textarea"
                 disabled={inputLocked}
                 placeholder={inputLocked
-                    ? (isSpectator ? "围观中，你不在这个群里" : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
+                    ? (isSpectator ? (pairPrivate ? "偷看中，你不在这个私聊里" : "围观中，你不在这个群里") : `禁言中，剩余${Math.ceil(muteRemainingMs / 60000)}分钟`)
                     : (theaterMode ? "写下番外指令..." : undefined)}
             />
 
@@ -921,6 +925,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     isOfflineGenerating: boolean;
     isSpectator: boolean;
+    pairPrivate?: boolean;
     showEmojiPanel: boolean;
     enterToSendEnabled: boolean;
     onToggleOfflineMode: () => void;
@@ -931,6 +936,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
 }>(function OfflineTextInputBar({
     isOfflineGenerating,
     isSpectator,
+    pairPrivate,
     showEmojiPanel,
     enterToSendEnabled,
     onToggleOfflineMode,
@@ -1025,7 +1031,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
                 enterKeyHint={enterToSendEnabled ? "send" : "enter"}
                 className="chat-input-textarea"
                 disabled={isSpectator}
-                placeholder={isSpectator ? "围观中，点右侧按钮推进他们的线下互动" : undefined}
+                placeholder={isSpectator ? (pairPrivate ? "偷看他们私聊中，点右侧按钮推进线下互动" : "围观中，点右侧按钮推进他们的线下互动") : undefined}
             />
             <div className="chat-input-actions">
                 <button
@@ -1575,6 +1581,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Flat array of group characters for components that need it
     const groupCharacters = useMemo(() => [...groupCharMap.values()], [groupCharMap]);
     const groupCharacterNames = useMemo(() => groupCharacters.map(item => item.name).filter(Boolean).join("、"), [groupCharacters]);
+
+    // 两人会话 = 私聊：标题不带人数、不出现群主/管理员，占位文案也不提「群」
+    const pairPrivate = isPairPrivateSession(session);
+    const pairPrivateTitle = useMemo(
+        () => (pairPrivate ? buildPairPrivateTitle(groupCharacters.map(item => item.name), session.groupName) : ""),
+        [pairPrivate, groupCharacters, session.groupName],
+    );
 
     const activeRegexes = useMemo<RegexConfig[]>(() => {
         const bindings = loadBindingConfig();
@@ -3192,6 +3205,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // QQ 式头衔徽标：群主/管理员，按当前群身份实时计算（被踢/卸任后旧消息不再显示）
     const renderGroupRoleBadge = (senderCharacterId?: string) => {
         if (!session.isGroup || !senderCharacterId) return null;
+        if (pairPrivate) return null; // 两人私聊没有群主/管理员
         if (!(session.participantIds || []).includes(senderCharacterId)) return null;
         const role = getGroupRole(session, senderCharacterId);
         if (role === "owner") return <span className="chat-role-badge chat-role-badge-owner">群主</span>;
@@ -5427,7 +5441,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     <span className="page-title" style={{ position: 'relative' }}>
                         {offlineMode ? "线下 · " : ""}
                         {session.isGroup
-                            ? `${session.groupName || "群聊"}(${(session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1)})`
+                            ? (pairPrivate
+                                ? pairPrivateTitle
+                                : `${session.groupName || "群聊"}(${(session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1)})`)
                             : (session.alias || character?.name || `User_${session.contactId.slice(-4)}`)}
                         {(isGenerating || isOfflineGenerating) && (
                             <span className="chat-typing-indicator">
@@ -6214,6 +6230,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     ref={offlineTextInputRef}
                     isOfflineGenerating={isOfflineGenerating}
                     isSpectator={!!session.isGroup && !!session.isSpectator}
+                    pairPrivate={pairPrivate}
                     showEmojiPanel={showEmojiPanel}
                     enterToSendEnabled={enterToSendEnabled}
                     onToggleOfflineMode={toggleOfflineMode}
@@ -6230,6 +6247,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 	                stickerCharacterIds={session.isGroup ? session.participantIds : undefined}
 	                isGroup={!!session.isGroup}
 	                isSpectator={!!session.isGroup && !!session.isSpectator}
+	                pairPrivate={pairPrivate}
 	                muteUntilMs={session.isGroup && session.groupMutes?.[GROUP_SELF_KEY] ? new Date(session.groupMutes[GROUP_SELF_KEY]).getTime() : 0}
 	                isGenerating={isGenerating}
 	                theaterMode={theaterMode}

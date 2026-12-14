@@ -1,4 +1,5 @@
 import { loadCharacters } from "./character-storage";
+import { isPairPrivateSession } from "./pair-private-chat";
 import { normalizeBilingualTextInput, splitBilingualText } from "./bilingual-text";
 import { previewMessagesForApi, sendLLMRequest } from "./chat-engine";
 import { getChatMessagePreview, loadChatMessages, loadChatSessions, type ChatMessage, type ChatSession } from "./chat-storage";
@@ -977,7 +978,8 @@ function extractRealGroups(
 ): CheckPhoneChatPayload["groups"] {
   const chars = loadCharacters();
   return sessions
-    .filter((session) => session.isGroup && session.participantIds?.includes(characterId))
+    // 两人会话是私聊，归到 conversations 里，不能出现在「群聊」列表
+    .filter((session) => session.isGroup && !isPairPrivateSession(session) && session.participantIds?.includes(characterId))
     .map((session) => {
       const visibleMessages = normalizeVisibleChatMessages(loadChatMessages(session.id));
       if (visibleMessages.length === 0) return null;
@@ -1010,6 +1012,56 @@ function extractRealGroups(
       };
     })
     .filter(Boolean) as CheckPhoneChatPayload["groups"];
+}
+
+/**
+ * 两人围观会话在查手机里必须是「一对一私聊」：名字是对方的角色名，
+ * 说话方向按「是不是本角色说的」判断，不出现群名和人数。
+ */
+function extractPairPrivateConversations(
+  sessions: ChatSession[],
+  characterId: string,
+): CheckPhoneChatPayload["conversations"] {
+  const chars = loadCharacters();
+  const characterName = chars.find((item) => item.id === characterId)?.name ?? "我";
+  const items: CheckPhoneChatPayload["conversations"] = [];
+  for (const session of sessions) {
+    if (!session.isGroup || !isPairPrivateSession(session)) continue;
+    if (!session.participantIds?.includes(characterId)) continue;
+    const visibleMessages = normalizeVisibleChatMessages(loadChatMessages(session.id));
+    if (visibleMessages.length === 0) continue;
+    const latest = visibleMessages[visibleMessages.length - 1];
+    const otherId = (session.participantIds || []).find((id) => id !== characterId);
+    const otherName = chars.find((item) => item.id === otherId)?.name?.trim()
+      || session.groupName?.trim()
+      || "对方";
+    items.push({
+      id: `real_conv_${session.id}`,
+      name: otherName,
+      preview: getCheckPhoneRealChatText(latest),
+      timeLabel: formatChatUiTime(latest.createdAt),
+      muted: session.isMuted === true,
+      pinned: session.isPinned === true,
+      tagLabel: "真实私聊",
+      messages: visibleMessages.slice(-10).map((msg) => {
+        const outgoing = msg.role === "assistant"
+          && (!msg.senderCharacterId || msg.senderCharacterId === characterId);
+        const authorName = msg.role === "user"
+          ? characterName
+          : (msg.senderCharacterId && msg.senderCharacterId !== characterId
+            ? chars.find((item) => item.id === msg.senderCharacterId)?.name ?? msg.senderName ?? otherName
+            : characterName);
+        return {
+          id: msg.id,
+          authorLabel: authorName,
+          text: getCheckPhoneRealChatText(msg),
+          timeLabel: formatChatUiTime(msg.createdAt),
+          direction: outgoing ? "outgoing" : "incoming",
+        };
+      }),
+    });
+  }
+  return items;
 }
 
 function extractRealMoments(characterId: string, userName: string): CheckPhoneChatPayload["momentsFeed"] {
@@ -1061,7 +1113,10 @@ function buildRealCheckPhoneChatPayload(characterId: string): CheckPhoneChatPayl
   const sessions = loadChatSessions();
   const userName = resolveUserIdentity(characterId, "checkphone")?.name ?? "用户";
   const directSession = sessions.find((session) => !session.isGroup && session.contactId === characterId);
-  const conversations = extractDirectConversation(directSession, characterId, userName);
+  const conversations = [
+    ...extractDirectConversation(directSession, characterId, userName),
+    ...extractPairPrivateConversations(sessions, characterId),
+  ];
   const groups = extractRealGroups(sessions, characterId, userName);
   const momentsFeed = extractRealMoments(characterId, userName);
   return {

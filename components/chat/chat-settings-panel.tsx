@@ -34,6 +34,7 @@ import {
 } from "@/lib/group-admin";
 import { clearChatOfflineTurns } from "@/lib/chat-offline-storage";
 import { removeChatSessionCompletely } from "@/lib/chat-session-remove";
+import { isPairPrivateSession, buildPairPrivateTitle } from "@/lib/pair-private-chat";
 import { triggerDeleteFriendReaction } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
@@ -516,8 +517,13 @@ export function ChatSettingsPanel({
     const characters = loadCharacters();
     const character = characters.find(c => c.id === session.contactId);
 
+    // 两人会话按私聊展示：信息页不出现「群/群主/群成员/进群」
+    const pairPrivate = isPairPrivateSession(session);
+
     const characterName = session.isGroup
-        ? (groupName || session.groupName || "群聊")
+        ? (pairPrivate
+            ? buildPairPrivateTitle((session.participantIds || []).map(id => characters.find(c => c.id === id)?.name || ""), groupName || session.groupName)
+            : (groupName || session.groupName || "群聊"))
         : (alias || character?.name || `User_${session.contactId.slice(-4)}`);
 
     // Group members
@@ -777,6 +783,7 @@ export function ChatSettingsPanel({
                                     {senderName}
                                     {msg.senderCharacterId && (session.participantIds || []).includes(msg.senderCharacterId) && (() => {
                                         const role = getGroupRole(session, msg.senderCharacterId);
+                                        if (pairPrivate) return null;
                                         if (role === "owner") return <span className="chat-role-badge chat-role-badge-owner">群主</span>;
                                         if (role === "admin") return <span className="chat-role-badge chat-role-badge-admin">管理员</span>;
                                         return null;
@@ -832,7 +839,7 @@ export function ChatSettingsPanel({
                 <div className="menu-group">
                     <button className="menu-item" onClick={() => setEditingAlias(true)}>
                         <ChatInfoIcon icon={MessageSquare} color={CONTENT_APP_ACCENTS.chat} />
-                        <div className="menu-label-group"><span className="menu-label">{session.isGroup ? "群聊名称" : "设置备注"}</span></div>
+                        <div className="menu-label-group"><span className="menu-label">{session.isGroup ? (pairPrivate ? "私聊名称" : "群聊名称") : "设置备注"}</span></div>
                         <div className="menu-right">
                             <span className="menu-desc mr-1">{session.isGroup ? (groupName || "未设置") : (alias || "无备注")}</span>
                             <ChevronRight size={16} />
@@ -861,10 +868,10 @@ export function ChatSettingsPanel({
                         <div className="menu-item" style={{ cursor: "default" }}>
                             <ChatInfoIcon icon={Users} color={BINDING_ACCENTS.preset} />
                             <div className="menu-label-group">
-                                <span className="menu-label">群成员管理</span>
+                                <span className="menu-label">{pairPrivate ? "私聊双方" : "群成员管理"}</span>
                                 <span className="menu-desc">
                                     {session.isSpectator
-                                        ? "围观群：你不在群内，身份只读"
+                                        ? (pairPrivate ? "你在偷看他们俩的私聊，身份只读" : "围观群：你不在群内，身份只读")
                                         : (getGroupRole(session, GROUP_SELF_KEY) === "member"
                                             ? "你是普通成员，没有管理权限"
                                             : "点击成员执行管理操作")}
@@ -897,7 +904,7 @@ export function ChatSettingsPanel({
                                 </button>
                             );
                         })}
-                        {canInvite && (
+                        {canInvite && !pairPrivate && (
                             <button className="menu-item" onClick={() => setShowInvitePicker(true)}>
                                 <ChatInfoIcon icon={UserPlus} color={BINDING_ACCENTS.voice} />
                                 <div className="menu-label-group"><span className="menu-label">拉人进群</span></div>
@@ -909,7 +916,7 @@ export function ChatSettingsPanel({
                                 <ChatInfoIcon icon={AlertCircle} color={BINDING_ACCENTS.memory} />
                                 <div className="menu-label-group">
                                     <span className="menu-label">允许角色对我使用管理操作</span>
-                                    <span className="menu-desc">开启后群主/管理员角色可以禁言你（不能踢你）</span>
+                                    <span className="menu-desc">{pairPrivate ? "开启后角色仍可禁言你（不能踢你）" : "开启后群主/管理员角色可以禁言你（不能踢你）"}</span>
                                 </div>
                                 <div className="menu-right">
                                     <Toggle
@@ -1380,12 +1387,12 @@ export function ChatSettingsPanel({
             {editingAlias && (
                 <div className="modal-overlay">
                     <div className="modal-dialog">
-                        <div className="ts-17 font-semibold text-center text-[var(--c-text)]">{session.isGroup ? "修改群名" : "修改备注"}</div>
+                        <div className="ts-17 font-semibold text-center text-[var(--c-text)]">{session.isGroup ? (pairPrivate ? "修改私聊名称" : "修改群名") : "修改备注"}</div>
                         <Input
                             type="text"
                             value={session.isGroup ? groupName : alias}
                             onChange={e => session.isGroup ? setGroupName(e.target.value) : setAlias(e.target.value)}
-                            placeholder={session.isGroup ? "输入群名" : (character?.name || "输入备注名")}
+                            placeholder={session.isGroup ? (pairPrivate ? "输入私聊名称" : "输入群名") : (character?.name || "输入备注名")}
                         />
                         <div className="flex gap-3 w-full">
                             <button onClick={() => setEditingAlias(false)} className="ui-btn ui-btn-ghost flex-1">取消</button>
