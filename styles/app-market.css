@@ -1655,6 +1655,7 @@
 /* ── 黑胶 ── */
 .host-audio-dock-vinyl {
   position: relative;
+  cursor: inherit;
   flex: 0 0 auto;
   width: 54px;
   height: 54px;

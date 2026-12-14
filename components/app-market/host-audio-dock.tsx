@@ -148,34 +148,28 @@ export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
       onPointerCancel={endDrag}
     >
       <div className="host-audio-dock-inner">
-        <button
-          type="button"
-          className="host-audio-dock-vinyl"
-          aria-label={session.playing ? "暂停" : "继续播放"}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => toggleHostAudio(session.key)}
-        >
-          <i className="host-audio-dock-groove host-audio-dock-groove-1" aria-hidden />
-          <i className="host-audio-dock-groove host-audio-dock-groove-2" aria-hidden />
+        <div className="host-audio-dock-vinyl" aria-hidden>
+          <i className="host-audio-dock-groove host-audio-dock-groove-1" />
+          <i className="host-audio-dock-groove host-audio-dock-groove-2" />
           <span className="host-audio-dock-center">
             {session.iconUrl ? (
               <img src={session.iconUrl} alt="" draggable={false} />
             ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
                 <path d="M9 18V5l12-2v13" />
                 <circle cx="6" cy="18" r="3" />
                 <circle cx="18" cy="16" r="3" />
               </svg>
             )}
           </span>
-          <span className="host-audio-dock-state" aria-hidden>
+          <span className="host-audio-dock-state">
             {session.playing ? (
               <span className="host-audio-dock-bars is-playing"><i /><i /><i /></span>
             ) : (
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d="M8 5v14l11-7z" /></svg>
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
             )}
           </span>
-        </button>
+        </div>
 
         <button
           type="button"
