@@ -39,6 +39,8 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
         .filter(Boolean) as Character[];
 
     const userName = resolveUserIdentity(undefined, "group_chat")?.name || "我";
+    // 只选两个人 = 私聊，文案不提「群」
+    const pairMode = selectedIds.size === 2;
     const defaultName = isSpectator
         ? selectedChars.map(c => c.name).join("、")
         : [...selectedChars.map(c => c.name), userName].join("、");
@@ -48,7 +50,7 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
             <div className="modal-dialog" onClick={e => e.stopPropagation()}>
                 {step === "pick" ? (
                     <>
-                        <span className="modal-header-title">选择群成员</span>
+                        <span className="modal-header-title">选择成员</span>
                         {enriched.length === 0 ? (
                             <span className="menu-desc">暂无联系人，请先添加好友</span>
                         ) : (
@@ -88,13 +90,13 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                     </>
                 ) : (
                     <>
-                        <span className="modal-header-title">群聊名称</span>
+                        <span className="modal-header-title">{pairMode ? "私聊名称" : "群聊名称"}</span>
                         <div className="w-full">
                             <Input
                                 autoFocus
                                 value={groupName}
                                 onChange={e => setGroupName(e.target.value)}
-                                placeholder={defaultName || "请输入群名"}
+                                placeholder={defaultName || (pairMode ? "请输入私聊名称" : "请输入群名")}
                                 className="ui-input w-full"
                             />
                         </div>
@@ -123,8 +125,12 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                                 className="mt-[3px] shrink-0"
                             />
                             <span className="ts-13 text-[var(--c-text)]">
-                                围观模式：我不加入群聊
-                                <span className="block ts-12 text-[var(--c-icon)]">只围观他们自己聊天，你不能发言，群主是第一位成员</span>
+                                {pairMode ? "偷看模式：我不加入这段私聊" : "围观模式：我不加入群聊"}
+                                <span className="block ts-12 text-[var(--c-icon)]">
+                                    {pairMode
+                                        ? "只偷看他们俩的私聊，你不能发言，说话的只有这两个角色"
+                                        : "只围观他们自己聊天，你不能发言，群主是第一位成员"}
+                                </span>
                             </span>
                         </label>
                         <div className="flex gap-2 w-full">

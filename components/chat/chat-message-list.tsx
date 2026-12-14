@@ -642,10 +642,14 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                         pushChatMessage({
                             sessionId: newSession.id,
                             role: "system",
-                            // 围观群：用户不在群里，开群消息不能提到用户
-                            content: isSpectator
-                                ? `${memberNames}加入了群聊`
-                                : `${userName}邀请${memberNames}加入群聊`,
+                            // 两人会话是私聊，开场白不能提「群」；三人以上才是群
+                            content: (participantIds.length + (isSpectator ? 0 : 1)) === 2
+                                ? (isSpectator
+                                    ? `${memberNames}开始了一段私聊`
+                                    : `${userName}和${memberNames}开始了一段私聊`)
+                                : (isSpectator
+                                    ? `${memberNames}加入了群聊`
+                                    : `${userName}邀请${memberNames}加入群聊`),
                             status: "sent",
                         });
                         setSessions(loadChatSessions());
