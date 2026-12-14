@@ -5756,7 +5756,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             ) : (
                                                 <div key={gMsg.id} className={`flex ${gMsg.role === "user" ? "justify-end" : "justify-start"}`}>
                                                     <div className="flex flex-col min-w-0 max-w-[75%]">
-                                                        {session.isGroup && gMsg.role !== "user" && (
+                                                        {session.isGroup && !pairPrivate && gMsg.role !== "user" && (
                                                             <span className="chat-group-sender-name">{gMsg.senderName || ""}{renderGroupRoleBadge(gMsg.senderCharacterId)}</span>
                                                         )}
                                                         <div
@@ -6003,7 +6003,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             className={`chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%] ${isStandaloneHtmlPreview ? "chat-msg-content-wrap-html" : ""}`}
                                             {...(isStandaloneHtmlPreview ? { "data-html": "true" } : {})}
                                         >
-                                            {session.isGroup && msg.role !== "user" && (
+                                            {session.isGroup && !pairPrivate && msg.role !== "user" && (
                                                 <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                             )}
                                             <div
