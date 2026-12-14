@@ -542,6 +542,7 @@ export function ChatSettingsPanel({
     const userName = userIdentity?.name || "用户";
     const ownerKey = session.isGroup ? getGroupOwnerKey(session) : "";
     const roleLabel = (key: string): string => {
+        if (pairPrivate) return "";
         const role = getGroupRole(session, key);
         return role === "owner" ? "群主" : role === "admin" ? "管理员" : "";
     };
@@ -563,7 +564,7 @@ export function ChatSettingsPanel({
         ]
         : [];
     const memberActionsFor = (key: string): { action: GroupAdminAction; label: string; danger?: boolean }[] => {
-        if (!session.isGroup || session.isSpectator) return [];
+        if (!session.isGroup || session.isSpectator || pairPrivate) return [];
         const items: { action: GroupAdminAction; label: string; danger?: boolean }[] = [];
         if (canGroupAdminAct(session, GROUP_SELF_KEY, "transfer_owner", key)) items.push({ action: "transfer_owner", label: "转让群主" });
         if (canGroupAdminAct(session, GROUP_SELF_KEY, "set_admin", key)) items.push({ action: "set_admin", label: "设为管理员" });
@@ -926,7 +927,7 @@ export function ChatSettingsPanel({
                                 </div>
                             </div>
                         )}
-                        {!session.isSpectator && ownerKey !== GROUP_SELF_KEY && (
+                        {!session.isSpectator && !pairPrivate && ownerKey !== GROUP_SELF_KEY && (
                             <button className="menu-item" onClick={reclaimOwnership}>
                                 <ChatInfoIcon icon={Users} color="var(--c-danger)" />
                                 <div className="menu-label-group">
@@ -1294,7 +1295,7 @@ export function ChatSettingsPanel({
                                 {offlineHistoryBusy
                                     ? "线下回复生成中，完成后再删除"
                                     : session.isGroup
-                                        ? "解散并移除该群聊，线上线下记录一并删除"
+                                        ? (pairPrivate ? "移除这段私聊，线上线下记录一并删除" : "解散并移除该群聊，线上线下记录一并删除")
                                         : "移除该会话及线上线下记录，好友保留"}
                             </span>
                         </div>
