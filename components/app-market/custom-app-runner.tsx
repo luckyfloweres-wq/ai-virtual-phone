@@ -857,7 +857,7 @@ export function CustomAppRunner({
   }, [syncHostedSafeArea]);
 
   const getFrameAudioChannel = useCallback((name: string) => (
-    getHostAudioChannel(app.id, app.name, normalizeHostAudioChannelName(name))
+    getHostAudioChannel(app.id, app.name, normalizeHostAudioChannelName(name), "", app.iconDataUrl)
   ), [app.id, app.name]);
 
   // 挂载发生在"打开 APP"那次点击的任务内(useLayoutEffect 同步执行),趁手势
@@ -1344,7 +1344,7 @@ export function CustomAppRunner({
       const rawTitle = String(record.title ?? record.name ?? "").trim();
       const rawArtist = String(record.artist ?? "").trim();
       const nowPlayingTitle = [rawTitle, rawArtist].filter(Boolean).join(" · ");
-      const entry = getHostAudioChannel(app.id, app.name, channel, nowPlayingTitle);
+      const entry = getHostAudioChannel(app.id, app.name, channel, nowPlayingTitle, app.iconDataUrl);
       const prevSettle = entry.settle;
       entry.settle = null;
       resetHostAudioChannel(entry);
@@ -1353,6 +1353,8 @@ export function CustomAppRunner({
       el.loop = record.loop === true;
       const volume = Number(record.volume);
       el.volume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+      // 解锁用的静音播放万一没走完，元素可能停在静音状态，起播前强制恢复。
+      el.muted = false;
       el.src = src;
       debugLog("play", entry.key, nowPlayingTitle, src.slice(0, 20));
       if (el.loop) {

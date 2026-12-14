@@ -1594,158 +1594,306 @@
 
 /* APP 关闭后仍在播放的音频浮在这里：可拖动、暂停、直接关掉。
    默认贴右下角（避让图标栏与主页横条），拖动后改为 left/top 定位。 */
+
+/* 收起 = 黑胶小球（点一下暂停/继续，再点圆点外圈展开）；展开 = 胶囊。
+   加 data-expanded="1" 展开。默认贴右下角，拖动后改用 left/top 定位。 */
 .host-audio-dock {
   position: absolute;
-  right: 12px;
-  bottom: 92px;
+  right: 14px;
+  bottom: 104px;
   z-index: 40;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100% - 24px);
-  padding: 6px 8px 6px 6px;
-  border: 0.5px solid rgba(255, 255, 255, 0.62);
-  border-radius: 999px;
-  color: rgba(20, 20, 25, 0.82);
-  background: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
-  box-shadow: 0 6px 18px rgba(20, 30, 60, 0.16), inset 0 0.5px 0.5px rgba(255, 255, 255, 0.75);
+  box-sizing: border-box;
+  width: 66px;
+  height: 66px;
+  border-radius: 33px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 0.5px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 10px 26px rgba(20, 30, 60, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.82);
   touch-action: none;
   user-select: none;
-  animation: host-audio-dock-in 0.22s ease-out;
+  cursor: grab;
+  animation: host-audio-dock-in 0.26s ease-out;
+  transition:
+    width 0.34s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    height 0.34s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    border-radius 0.34s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    box-shadow 0.2s ease;
+}
+
+.host-audio-dock[data-expanded="1"] {
+  width: 252px;
+  height: 76px;
+  border-radius: 24px;
+}
+
+.host-audio-dock:active {
+  cursor: grabbing;
 }
 
 @keyframes host-audio-dock-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.96); }
+  from { opacity: 0; transform: translateY(8px) scale(0.9); }
   to { opacity: 1; transform: none; }
 }
 
-.host-audio-dock-art {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 999px;
-  display: inline-flex;
+.host-audio-dock-inner {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  background: rgba(20, 20, 25, 0.06);
-  color: rgba(20, 20, 25, 0.75);
+  width: 252px;
+  height: 100%;
+  padding-left: 6px;
+  box-sizing: border-box;
+  transition: padding 0.32s ease;
 }
 
-.host-audio-dock-art:active {
-  opacity: 0.55;
+.host-audio-dock[data-expanded="1"] .host-audio-dock-inner {
+  padding-left: 10px;
+}
+
+/* ── 黑胶 ── */
+.host-audio-dock-vinyl {
+  position: relative;
+  flex: 0 0 auto;
+  width: 54px;
+  height: 54px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle,
+      rgba(255, 255, 255, 0.72) 0%,
+      rgba(24, 26, 34, 0.12) 36%,
+      rgba(24, 26, 34, 0.16) 52%,
+      rgba(24, 26, 34, 0.1) 68%,
+      rgba(255, 255, 255, 0.6) 100%);
+  box-shadow: 0 0 0 0.5px rgba(20, 30, 60, 0.12), 0 4px 12px rgba(20, 30, 60, 0.12), inset 0 0 8px rgba(255, 255, 255, 0.6);
+  color: rgba(20, 20, 25, 0.62);
+}
+
+.host-audio-dock[data-playing="1"] .host-audio-dock-vinyl {
+  animation: host-audio-spin 7s linear infinite;
+}
+
+@keyframes host-audio-spin {
+  to { transform: rotate(360deg); }
+}
+
+.host-audio-dock-groove {
+  position: absolute;
+  border-radius: 50%;
+  border: 0.5px solid rgba(20, 30, 60, 0.14);
+  pointer-events: none;
+}
+
+.host-audio-dock-groove-1 { inset: 15%; }
+.host-audio-dock-groove-2 { inset: 30%; }
+
+.host-audio-dock-center {
+  position: relative;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 0 4px rgba(20, 30, 60, 0.12);
+  color: rgba(20, 20, 25, 0.6);
+}
+
+.host-audio-dock-center img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.host-audio-dock-center svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* 播放状态角标（暂停时露出播放三角） */
+.host-audio-dock-state {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  z-index: 3;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 4px rgba(20, 30, 60, 0.18);
+  color: rgba(20, 20, 25, 0.7);
+}
+
+.host-audio-dock-state svg {
+  width: 9px;
+  height: 9px;
 }
 
 .host-audio-dock-bars {
   display: inline-flex;
   align-items: flex-end;
-  gap: 2px;
-  height: 12px;
+  gap: 1.5px;
+  height: 9px;
 }
 
 .host-audio-dock-bars i {
-  width: 2.5px;
-  height: 5px;
+  width: 2px;
+  height: 4px;
   border-radius: 999px;
   background: currentColor;
-  opacity: 0.85;
 }
 
 .host-audio-dock-bars.is-playing i {
   animation: host-audio-bars 0.9s ease-in-out infinite;
 }
 
-.host-audio-dock-bars.is-playing i:nth-child(2) {
-  animation-delay: 0.18s;
-}
-
-.host-audio-dock-bars.is-playing i:nth-child(3) {
-  animation-delay: 0.36s;
-}
+.host-audio-dock-bars.is-playing i:nth-child(2) { animation-delay: 0.18s; }
+.host-audio-dock-bars.is-playing i:nth-child(3) { animation-delay: 0.36s; }
 
 @keyframes host-audio-bars {
-  0%, 100% { height: 4px; }
-  50% { height: 12px; }
+  0%, 100% { height: 3px; }
+  50% { height: 9px; }
 }
 
+/* ── 文字区（收起时隐藏） ── */
 .host-audio-dock-meta {
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0 8px 0 10px;
   border: 0;
-  background: transparent;
   padding: 0;
+  background: transparent;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
+  gap: 2px;
   text-align: left;
   color: inherit;
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.host-audio-dock[data-expanded="1"] .host-audio-dock-meta {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition-delay: 0.08s;
 }
 
 .host-audio-dock-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.2px;
   line-height: 1.2;
-  max-width: 132px;
+  max-width: 128px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: rgba(20, 20, 25, 0.86);
 }
 
 .host-audio-dock-sub {
   font-size: 10.5px;
+  letter-spacing: 0.3px;
   line-height: 1.2;
-  color: rgba(20, 20, 25, 0.5);
-  max-width: 132px;
+  max-width: 128px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: rgba(20, 20, 25, 0.48);
 }
 
-.host-audio-dock-close {
+/* ── 控制按钮（收起时隐藏） ── */
+.host-audio-dock-controls {
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 10px;
+  opacity: 0;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.host-audio-dock[data-expanded="1"] .host-audio-dock-controls {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  transition-delay: 0.12s;
+}
+
+.host-audio-dock-btn {
+  width: 30px;
+  height: 30px;
   border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: rgba(20, 20, 25, 0.45);
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  background: transparent;
+  color: rgba(20, 20, 25, 0.72);
+  transition: background 0.16s ease, transform 0.16s ease;
 }
 
-.host-audio-dock-close svg {
+.host-audio-dock-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.host-audio-dock-btn:active {
+  background: rgba(20, 30, 60, 0.08);
+  transform: scale(0.92);
+}
+
+.host-audio-dock-btn-close {
+  color: rgba(20, 20, 25, 0.4);
+}
+
+.host-audio-dock-btn-close svg {
   width: 12px;
   height: 12px;
 }
 
-.host-audio-dock-close:active {
-  opacity: 0.5;
-}
-
+/* ── 底部进度 ── */
 .host-audio-dock-progress {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 3px;
-  height: 1.5px;
+  left: 12px;
+  right: 12px;
+  bottom: 5px;
+  height: 2px;
   border-radius: 999px;
   overflow: hidden;
-  background: rgba(20, 20, 25, 0.08);
+  background: rgba(20, 30, 60, 0.08);
 }
 
 .host-audio-dock-progress i {
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: rgba(20, 20, 25, 0.35);
-  transition: width 0.25s linear;
+  background: rgba(20, 30, 60, 0.34);
+  transition: width 0.3s linear;
 }
 
-/* 拖动中禁用过渡，跟手一点 */
-.host-audio-dock[data-dragging='1'] {
-  animation: none;
+.host-audio-dock:not([data-expanded="1"]) .host-audio-dock-progress {
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 1.5px;
 }

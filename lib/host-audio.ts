@@ -18,6 +18,7 @@ export type HostAudioChannel = {
   appName: string;
   channel: HostAudioChannelName;
   title: string;
+  iconUrl?: string;
   el: HTMLAudioElement;
   settle: (() => void) | null;
   objectUrl: string | null;
@@ -29,6 +30,7 @@ export type HostAudioSession = {
   appName: string;
   channel: HostAudioChannelName;
   title: string;
+  iconUrl?: string;
   playing: boolean;
   loop: boolean;
   currentTime: number;
@@ -95,6 +97,7 @@ function readSession(entry: HostAudioChannel): HostAudioSession {
     appName: entry.appName,
     channel: entry.channel,
     title: entry.title,
+    iconUrl: entry.iconUrl,
     playing: !el.paused && !el.ended && Boolean(el.src),
     loop: el.loop === true,
     currentTime,
@@ -141,7 +144,7 @@ function wireChannel(entry: HostAudioChannel): void {
 }
 
 /** 取（或建）某个 APP 某条声道的播放器。元素长期复用，方便 iOS 记着解锁状态。 */
-export function getHostAudioChannel(appId: string, appName: string, channel: HostAudioChannelName, title = ""): HostAudioChannel {
+export function getHostAudioChannel(appId: string, appName: string, channel: HostAudioChannelName, title = "", iconUrl?: string): HostAudioChannel {
   const key = channelKey(appId, channel);
   let entry = channels.get(key);
   if (!entry) {
@@ -149,7 +152,7 @@ export function getHostAudioChannel(appId: string, appName: string, channel: Hos
     el.setAttribute("playsinline", "");
     // 让锁屏/通知中心的媒体卡片认得出来源（iOS Safari 支持 mediaSession）。
     el.preload = "auto";
-    entry = { key, appId, appName, channel, title: "", el, settle: null, objectUrl: null };
+    entry = { key, appId, appName, channel, title: "", iconUrl, el, settle: null, objectUrl: null };
     wireChannel(entry);
     channels.set(key, entry);
     debugLog("create channel", key, "appName:", appName);
@@ -157,6 +160,7 @@ export function getHostAudioChannel(appId: string, appName: string, channel: Hos
     entry.appName = appName;
   }
   if (title) entry.title = title;
+  if (iconUrl) entry.iconUrl = iconUrl;
   return entry;
 }
 
