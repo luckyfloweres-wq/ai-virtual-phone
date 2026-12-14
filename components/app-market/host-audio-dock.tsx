@@ -57,10 +57,25 @@ export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
     return () => window.clearInterval(timer);
   }, [snapshot]);
 
-  const visible = hiddenAppId
+  const visible = (hiddenAppId
     ? snapshot.sessions.filter(item => item.appId !== hiddenAppId)
-    : snapshot.sessions;
+    : snapshot.sessions
+  )
+    // 提示音一类的极短音频不进浮条，否则聊天每弹一条消息都会闪一下
+    .filter(item => (item.duration > 1.5) || (item.duration === 0 && item.playing));
   const session = visible.find(item => item.playing) ?? visible[0] ?? null;
+
+  // 稳定一下再显隐：短暂的声音/界面重渲染不该让浮条抽搐
+  const [settled, setSettled] = useState(false);
+  const sessionKey = session?.key ?? "";
+  useEffect(() => {
+    if (sessionKey) {
+      const timer = window.setTimeout(() => setSettled(true), 700);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => setSettled(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [sessionKey]);
 
   const dockRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null);
@@ -126,7 +141,7 @@ export function HostAudioDock({ onOpenApp, hiddenAppId }: HostAudioDockProps) {
     if (!drag.moved) setExpanded(prev => !prev);
   }, []);
 
-  if (!session) return null;
+  if (!session || !settled) return null;
 
   const progress = session.duration > 0
     ? Math.min(1, Math.max(0, session.currentTime / session.duration))

@@ -110,6 +110,10 @@ function rebuildSnapshot(): void {
   for (const entry of channels.values()) {
     // 只展示"真的在播或被用户暂停"的会话；已经结束/被清空的不上台面。
     if (!entry.el.src) continue;
+    // 静音解锁用的占位 wav 不是媒体：它一闪而过会让浮条反复冒出来，直接不上台面。
+    if (entry.el.src === HOST_AUDIO_UNLOCK_WAV) continue;
+    // 已经自然播完的声道也不该继续挂着浮条
+    if (entry.el.ended) continue;
     sessions.push(readSession(entry));
   }
   snapshot = sessions.length === 0 ? EMPTY_SNAPSHOT : { sessions };
