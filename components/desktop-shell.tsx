@@ -42,6 +42,7 @@ import InterviewMagazineApp from "@/components/interview/interview-magazine-app"
 import { CoCreateApp } from "@/components/cocreate/cocreate-app";
 import { AppMarketApp } from "@/components/app-market/app-market-app";
 import { CustomAppRunner } from "@/components/app-market/custom-app-runner";
+import { HostAudioDock } from "@/components/app-market/host-audio-dock";
 import { CustomAppForegroundBoundary } from "@/components/app-market/custom-app-failure";
 import { hydrateKvDb, kvGet, kvSet, kvRemove, kvKeysWithPrefix } from "@/lib/kv-db";
 import { deleteDatabase } from "@/lib/data-management/idb";
@@ -4812,6 +4813,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
               <DebugPromptPanel />
               <QuickActionFloat />
               <MascotFloat />
+              {/* APP 关掉后仍在播的音频在这里收口：可拖动、可暂停、可关掉 */}
+              <HostAudioDock onOpenApp={(appId) => activateCustomApp(appId)} />
               {/* 预览弹窗宿主：独立于桌宠的展开/收起状态，否则桌宠收成小球时弹不出来 */}
               <MascotPreviewHost />
 

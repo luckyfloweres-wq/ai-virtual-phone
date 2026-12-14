@@ -84,6 +84,16 @@ import {
   writeCustomAppCharacterState,
   writeCustomAppWorld,
 } from "@/lib/custom-app-host-api";
+import {
+  detachHostAudioChannels,
+  getHostAudioChannel,
+  normalizeHostAudioChannelName,
+  pauseHostAudio,
+  resetHostAudioChannel,
+  resumeHostAudio,
+  stopHostAudio,
+  unlockHostAudioEl,
+} from "@/lib/host-audio";
 import { REALITY_BRIDGE_APP_EVENT_NAME, REALITY_BRIDGE_DATA_EVENT } from "@/lib/reality-bridge/types";
 import { OnlineRoomConnection, onlineCloudApi } from "@/lib/online-room-client";
 import { submitContentReport } from "@/lib/moderation-client";
@@ -578,48 +588,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 // 就把 PWA 导航到空白页);而 Web Audio 又会被 iOS 静音拨键掐掉输出。所以
 // 播放必须由宿主页面持有的 <audio> 元素来做:卡片绑到站点本身,点击无害,
 // 静音拨键也不影响媒体元素。
-type FrameAudioChannel = { el: HTMLAudioElement; settle: (() => void) | null; objectUrl: string | null };
-
-const FRAME_AUDIO_UNLOCK_WAV = "data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA";
-
-function normalizeFrameAudioChannelName(value: unknown): string {
-  return String(value ?? "voice") === "ambience" ? "ambience" : "voice";
-}
-
-function cleanupFrameAudioChannel(entry: FrameAudioChannel): void {
-  const el = entry.el;
-  el.onended = null;
-  el.onerror = null;
-  el.loop = false;
-  // 清掉 src 让 iOS 撤下锁屏媒体卡片
-  try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
-  if (entry.objectUrl) {
-    try { URL.revokeObjectURL(entry.objectUrl); } catch { /* ignore */ }
-    entry.objectUrl = null;
-  }
-}
-
-// iOS 的播放解锁按元素记账:在用户手势窗口里让元素静音播一次,之后
-// 程序化 play() 才不会被自动播放策略拦截。
-function unlockFrameAudioEl(el: HTMLAudioElement): void {
-  if (el.dataset.unlocked === "1") return;
-  try {
-    el.muted = true;
-    el.src = FRAME_AUDIO_UNLOCK_WAV;
-    const p = el.play();
-    if (p && typeof p.then === "function") {
-      p.then(() => {
-        try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
-        el.muted = false;
-        el.dataset.unlocked = "1";
-      }).catch(() => { el.muted = false; });
-    } else {
-      el.muted = false;
-      el.dataset.unlocked = "1";
-    }
-  } catch { /* 解锁失败不阻断,播放时 APP 侧还有回落 */ }
-}
-
+// 播放器本体在 lib/host-audio 的模块级单例里：APP 关闭(组件卸载)时不再销毁，
+// 声音继续走，由桌面层的 HostAudioDock 接管暂停/停止。
 function ensureCharacterSession(characterId: string) {
   const contacts = loadChatContacts();
   if (!contacts.some(contact => contact.characterId === characterId)) {
@@ -818,7 +788,6 @@ export function CustomAppRunner({
     reject: (error: Error) => void;
   }>>(new Map());
   const registeredToolHandlersRef = useRef<Set<string>>(new Set());
-  const frameAudioChannelsRef = useRef<Map<string, FrameAudioChannel>>(new Map());
   const frameObjectUrlsRef = useRef<Set<string>>(new Set());
   const onlineRoomRef = useRef<OnlineRoomConnection | null>(null);
 
@@ -885,39 +854,27 @@ export function CustomAppRunner({
     };
   }, [syncHostedSafeArea]);
 
-  const getFrameAudioChannel = useCallback((name: string): FrameAudioChannel => {
-    let entry = frameAudioChannelsRef.current.get(name);
-    if (!entry) {
-      const el = new Audio();
-      el.setAttribute("playsinline", "");
-      entry = { el, settle: null, objectUrl: null };
-      frameAudioChannelsRef.current.set(name, entry);
-    }
-    return entry;
-  }, []);
+  const getFrameAudioChannel = useCallback((name: string) => (
+    getHostAudioChannel(app.id, app.name, normalizeHostAudioChannelName(name))
+  ), [app.id, app.name]);
 
   // 挂载发生在"打开 APP"那次点击的任务内(useLayoutEffect 同步执行),趁手势
   // 窗口把代播元素解锁;之后宿主层的任何触摸(如返回胶囊)也会补解锁。
+  // 注意:卸载时不再销毁播放器——APP 关掉后声音要继续，由 HostAudioDock 收口。
   useLayoutEffect(() => {
     const unlockAll = () => {
-      unlockFrameAudioEl(getFrameAudioChannel("voice").el);
-      unlockFrameAudioEl(getFrameAudioChannel("ambience").el);
+      unlockHostAudioEl(getFrameAudioChannel("voice").el);
+      unlockHostAudioEl(getFrameAudioChannel("ambience").el);
     };
     unlockAll();
     window.addEventListener("pointerdown", unlockAll, { passive: true });
     window.addEventListener("touchend", unlockAll, { passive: true });
-    const channels = frameAudioChannelsRef.current;
     const objectUrls = frameObjectUrlsRef.current;
     return () => {
       window.removeEventListener("pointerdown", unlockAll);
       window.removeEventListener("touchend", unlockAll);
-      for (const entry of channels.values()) {
-        const settle = entry.settle;
-        entry.settle = null;
-        cleanupFrameAudioChannel(entry);
-        settle?.();
-      }
-      channels.clear();
+      // voice 声道不在这里停：APP 关了歌还要响，由桌面浮条 HostAudioDock 收口。
+      detachHostAudioChannels(app.id);
       for (const url of objectUrls) {
         try { URL.revokeObjectURL(url); } catch { /* ignore */ }
       }
@@ -926,6 +883,8 @@ export function CustomAppRunner({
   }, [getFrameAudioChannel]);
 
   const handleUninstall = useCallback(async (deleteData: boolean) => {
+    // 卸载 = 这个 APP 的会话彻底结束，界面和后台播放一起收掉。
+    stopHostAudio(app.id);
     const removal = await removeCustomAppRegistrationsAsync(app.id, { deleteResources: deleteData });
     const removalText = formatCustomAppRegistrationRemovalSummary(removal);
     await uninstallCustomAppAsync(app.id, { deleteData });
@@ -1366,7 +1325,7 @@ export function CustomAppRunner({
 
     if (action === "voice.play") {
       requirePermission("voice.tts");
-      const channel = normalizeFrameAudioChannelName(record.channel);
+      const channel = normalizeHostAudioChannelName(record.channel);
       const rawSrc = String(record.dataUrl ?? record.src ?? record.ref ?? "");
       let src = rawSrc;
       let mediaObjectUrl: string | null = null;
@@ -1379,20 +1338,22 @@ export function CustomAppRunner({
       } else if (!src.startsWith("data:audio/") && !src.startsWith("blob:")) {
         throw new Error("voice.play 需要音频 dataUrl 或 media-store:// 引用。");
       }
-      const entry = getFrameAudioChannel(channel);
+      const rawTitle = String(record.title ?? record.name ?? "").trim();
+      const rawArtist = String(record.artist ?? "").trim();
+      const nowPlayingTitle = [rawTitle, rawArtist].filter(Boolean).join(" · ");
+      const entry = getHostAudioChannel(app.id, app.name, channel, nowPlayingTitle);
       const prevSettle = entry.settle;
       entry.settle = null;
-      cleanupFrameAudioChannel(entry);
+      resetHostAudioChannel(entry);
       prevSettle?.();
-      const el = entry.el;
-      entry.objectUrl = mediaObjectUrl;
+      const el = entry.el;      entry.objectUrl = mediaObjectUrl;
       el.loop = record.loop === true;
       const volume = Number(record.volume);
       el.volume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
       el.src = src;
       if (el.loop) {
         try { await el.play(); } catch (err) {
-          cleanupFrameAudioChannel(entry);
+          resetHostAudioChannel(entry);
           throw new Error(`宿主音频播放被拦截:${err instanceof Error ? err.message : String(err)}`);
         }
         return { ok: true, loop: true };
@@ -1403,14 +1364,14 @@ export function CustomAppRunner({
           if (settled) return;
           settled = true;
           if (entry.settle === settle) entry.settle = null;
-          cleanupFrameAudioChannel(entry);
+          resetHostAudioChannel(entry);
           resolve({ ok: true });
         };
         const fail = (message: string) => {
           if (settled) return;
           settled = true;
           if (entry.settle === settle) entry.settle = null;
-          cleanupFrameAudioChannel(entry);
+          resetHostAudioChannel(entry);
           reject(new Error(message));
         };
         entry.settle = settle;
@@ -1482,25 +1443,17 @@ export function CustomAppRunner({
     }
     if (action === "voice.stopPlayback") {
       requirePermission("voice.tts");
-      const entry = frameAudioChannelsRef.current.get(normalizeFrameAudioChannelName(record.channel));
-      if (entry) {
-        const settle = entry.settle;
-        entry.settle = null;
-        cleanupFrameAudioChannel(entry);
-        settle?.();
-      }
+      stopHostAudio(app.id, normalizeHostAudioChannelName(record.channel));
       return { ok: true };
     }
     if (action === "voice.pausePlayback") {
       requirePermission("voice.tts");
-      const entry = frameAudioChannelsRef.current.get(normalizeFrameAudioChannelName(record.channel));
-      if (entry) { try { entry.el.pause(); } catch { /* ignore */ } }
+      pauseHostAudio(app.id, normalizeHostAudioChannelName(record.channel));
       return { ok: true };
     }
     if (action === "voice.resumePlayback") {
       requirePermission("voice.tts");
-      const entry = frameAudioChannelsRef.current.get(normalizeFrameAudioChannelName(record.channel));
-      if (entry && entry.el.src) { void entry.el.play().catch(() => { /* ignore */ }); }
+      resumeHostAudio(app.id, normalizeHostAudioChannelName(record.channel));
       return { ok: true };
     }
 

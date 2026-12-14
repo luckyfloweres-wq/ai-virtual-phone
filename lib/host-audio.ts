@@ -1,0 +1,240 @@
+// 宿主代播的全局音频会话。
+//
+// 原先 voice.play 的 <audio> 元素挂在 CustomAppRunner 的 useRef 上，组件一卸载
+// （关闭 APP、切路由）就被 cleanup：pause + removeAttribute("src") + load()，
+// 声音当场断掉。这里把它提到模块级单例：APP 关了，播放器还在，由桌面层的
+// HostAudioDock 接管暂停/停止，直到音频自然结束或用户手动关掉为止。
+//
+// 仍然遵守原来的两条约束：
+// 1) 播放必须由宿主页面的 <audio> 元素做（沙盒 iframe 里的 audio 会把 iOS 锁屏
+//    媒体卡片绑到 about:srcdoc，Web Audio 又会被静音拨键掐掉）。
+// 2) iOS 的自动播放解锁按元素记账，所以元素要长期复用，不能每次播放新建。
+
+export type HostAudioChannelName = "voice" | "ambience";
+
+export type HostAudioChannel = {
+  key: string;
+  appId: string;
+  appName: string;
+  channel: HostAudioChannelName;
+  title: string;
+  el: HTMLAudioElement;
+  settle: (() => void) | null;
+  objectUrl: string | null;
+};
+
+export type HostAudioSession = {
+  key: string;
+  appId: string;
+  appName: string;
+  channel: HostAudioChannelName;
+  title: string;
+  playing: boolean;
+  loop: boolean;
+  currentTime: number;
+  duration: number;
+};
+
+export type HostAudioSnapshot = {
+  sessions: HostAudioSession[];
+};
+
+const HOST_AUDIO_UNLOCK_WAV = "data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA";
+
+const channels = new Map<string, HostAudioChannel>();
+const listeners = new Set<() => void>();
+
+let snapshot: HostAudioSnapshot = { sessions: [] };
+const EMPTY_SNAPSHOT: HostAudioSnapshot = { sessions: [] };
+
+export function normalizeHostAudioChannelName(value: unknown): HostAudioChannelName {
+  return String(value ?? "voice") === "ambience" ? "ambience" : "voice";
+}
+
+function channelKey(appId: string, channel: HostAudioChannelName): string {
+  return `${appId}::${channel}`;
+}
+
+function readSession(entry: HostAudioChannel): HostAudioSession {
+  const el = entry.el;
+  const duration = Number.isFinite(el.duration) ? el.duration : 0;
+  const currentTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+  return {
+    key: entry.key,
+    appId: entry.appId,
+    appName: entry.appName,
+    channel: entry.channel,
+    title: entry.title,
+    playing: !el.paused && !el.ended && Boolean(el.src),
+    loop: el.loop === true,
+    currentTime,
+    duration,
+  };
+}
+
+function rebuildSnapshot(): void {
+  const sessions: HostAudioSession[] = [];
+  for (const entry of channels.values()) {
+    // 只展示"真的在播或被用户暂停"的会话；已经结束/被清空的不上台面。
+    if (!entry.el.src) continue;
+    sessions.push(readSession(entry));
+  }
+  snapshot = sessions.length === 0 ? EMPTY_SNAPSHOT : { sessions };
+  for (const listener of listeners) {
+    try { listener(); } catch { /* ignore */ }
+  }
+}
+
+export function subscribeHostAudio(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function getHostAudioSnapshot(): HostAudioSnapshot {
+  return snapshot;
+}
+
+export function hasHostAudioPlaying(): boolean {
+  for (const entry of channels.values()) {
+    if (entry.el.src && !entry.el.paused && !entry.el.ended) return true;
+  }
+  return false;
+}
+
+function wireChannel(entry: HostAudioChannel): void {
+  const el = entry.el;
+  const bump = () => { rebuildSnapshot(); };
+  el.addEventListener("play", bump);
+  el.addEventListener("pause", bump);
+  el.addEventListener("timeupdate", bump);
+  el.addEventListener("loadedmetadata", bump);
+  el.addEventListener("emptied", bump);
+}
+
+/** 取（或建）某个 APP 某条声道的播放器。元素长期复用，方便 iOS 记着解锁状态。 */
+export function getHostAudioChannel(appId: string, appName: string, channel: HostAudioChannelName, title = ""): HostAudioChannel {
+  const key = channelKey(appId, channel);
+  let entry = channels.get(key);
+  if (!entry) {
+    const el = new Audio();
+    el.setAttribute("playsinline", "");
+    // 让锁屏/通知中心的媒体卡片认得出来源（iOS Safari 支持 mediaSession）。
+    el.preload = "auto";
+    entry = { key, appId, appName, channel, title: "", el, settle: null, objectUrl: null };
+    wireChannel(entry);
+    channels.set(key, entry);
+  } else {
+    entry.appName = appName;
+  }
+  if (title) entry.title = title;
+  return entry;
+}
+
+/** 清空一条声道但保留元素（下一次播放继续复用，iOS 解锁状态不丢）。 */
+export function resetHostAudioChannel(entry: HostAudioChannel): void {
+  const el = entry.el;
+  entry.settle = null;
+  el.onended = null;
+  el.onerror = null;
+  el.loop = false;
+  try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
+  if (entry.objectUrl) {
+    try { URL.revokeObjectURL(entry.objectUrl); } catch { /* ignore */ }
+    entry.objectUrl = null;
+  }
+  rebuildSnapshot();
+}
+
+/** 真正销毁一条声道（停止播放、撤下锁屏卡片、回收 objectURL）。 */
+export function cleanupHostAudioChannel(entry: HostAudioChannel): void {
+  resetHostAudioChannel(entry);
+  if (channels.get(entry.key) === entry) channels.delete(entry.key);
+  rebuildSnapshot();
+}
+
+export function stopHostAudio(appId: string, channel?: HostAudioChannelName): void {
+  for (const entry of Array.from(channels.values())) {
+    if (entry.appId !== appId) continue;
+    if (channel && entry.channel !== channel) continue;
+    const settle = entry.settle;
+    cleanupHostAudioChannel(entry);
+    settle?.();
+  }
+}
+
+export function stopAllHostAudio(): void {
+  for (const entry of Array.from(channels.values())) {
+    const settle = entry.settle;
+    cleanupHostAudioChannel(entry);
+    settle?.();
+  }
+}
+
+/**
+ * APP 界面卸载时调用：voice 声道（音乐/语音）继续播，交给桌面浮条收口；
+ * ambience 声道（循环环境音）仍按旧行为随 APP 关闭停掉，避免关掉 APP 后
+ * 背景音一直挂在后台。
+ */
+export function detachHostAudioChannels(appId: string): void {
+  for (const entry of Array.from(channels.values())) {
+    if (entry.appId !== appId) continue;
+    if (entry.channel !== "ambience") continue;
+    const settle = entry.settle;
+    cleanupHostAudioChannel(entry);
+    settle?.();
+  }
+}
+
+export function pauseHostAudio(appId: string, channel?: HostAudioChannelName): void {
+  for (const entry of channels.values()) {
+    if (entry.appId !== appId) continue;
+    if (channel && entry.channel !== channel) continue;
+    try { entry.el.pause(); } catch { /* ignore */ }
+  }
+  rebuildSnapshot();
+}
+
+export function resumeHostAudio(appId: string, channel?: HostAudioChannelName): void {
+  for (const entry of channels.values()) {
+    if (entry.appId !== appId) continue;
+    if (channel && entry.channel !== channel) continue;
+    if (!entry.el.src) continue;
+    void entry.el.play().catch(() => { /* ignore */ });
+  }
+}
+
+export function toggleHostAudio(key: string): void {
+  const entry = channels.get(key);
+  if (!entry || !entry.el.src) return;
+  if (entry.el.paused) void entry.el.play().catch(() => { /* ignore */ });
+  else entry.el.pause();
+}
+
+export function stopHostAudioByKey(key: string): void {
+  const entry = channels.get(key);
+  if (!entry) return;
+  const settle = entry.settle;
+  cleanupHostAudioChannel(entry);
+  settle?.();
+}
+
+// iOS 的播放解锁按元素记账：在用户手势窗口里让元素静音播一次，之后程序化
+// play() 才不会被自动播放策略拦截。元素长期复用后这个标记也一直有效。
+export function unlockHostAudioEl(el: HTMLAudioElement): void {
+  if (el.dataset.unlocked === "1") return;
+  try {
+    el.muted = true;
+    el.src = HOST_AUDIO_UNLOCK_WAV;
+    const p = el.play();
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        try { el.pause(); el.removeAttribute("src"); el.load(); } catch { /* ignore */ }
+        el.muted = false;
+        el.dataset.unlocked = "1";
+      }).catch(() => { el.muted = false; });
+    } else {
+      el.muted = false;
+      el.dataset.unlocked = "1";
+    }
+  } catch { /* 解锁失败不阻断，播放时 APP 侧还有回落 */ }
+}
