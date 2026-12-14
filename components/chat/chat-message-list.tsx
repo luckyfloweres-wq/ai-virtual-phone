@@ -90,7 +90,7 @@ type ChatMessageListProps = {
 export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, onSelectMascot }: ChatMessageListProps) {
     const [sessions, setSessions] = useState<ChatSession[]>([]);
     const [listFilter, setListFilter] = useState("");
-    const [listTab, setListTab] = useState<"all" | "private" | "group">("all");
+    const [listTab, setListTab] = useState<"all" | "private" | "group" | "spectator">("all");
     const [showPlusMenu, setShowPlusMenu] = useState(false);
     const plusMenuRef = React.useRef<HTMLSpanElement>(null);
     useEffect(() => {
@@ -267,14 +267,19 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                     </div>
                 </div>
                 <div className="chat-list-tabs" style={{ paddingLeft: 20, paddingRight: 20 }}>
-                    {(["all", "private", "group"] as const).map(tab => (
+                    {(["all", "private", "group", "spectator"] as const).map(tab => (
                         <button
                             key={tab}
                             type="button"
                             className={`chat-list-tab${listTab === tab ? " active" : ""}`}
                             onClick={() => setListTab(tab)}
                         >
-                            {{ all: "All", private: "Private", group: "Groups" }[tab]}
+                            {tab === "spectator"
+                                ? (() => {
+                                    const n = sessions.filter(s => s.isGroup && s.isSpectator).length;
+                                    return n > 0 ? `围观 ${n}` : "围观";
+                                })()
+                                : { all: "All", private: "Private", group: "Groups" }[tab]}
                         </button>
                     ))}
                 </div>
@@ -285,13 +290,15 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                             const keyword = listFilter.trim().toLowerCase();
                             const showMascot = mascotSettings.chatEnabled
                                 && listTab !== "group"
+                                && listTab !== "spectator"
                                 && (!keyword || (mascotSettings.nickname || "AI助手").toLowerCase().includes(keyword));
                             const regularItems = [...sessions]
                             .filter(s => {
                                 if (!(s.isGroup || contactIds.has(s.contactId))) return false;
                                 if (!hasSessionListContent(s.id)) return false;
                                 if (listTab === "private" && s.isGroup) return false;
-                                if (listTab === "group" && !s.isGroup) return false;
+                                if (listTab === "group" && (!s.isGroup || s.isSpectator)) return false;
+                                if (listTab === "spectator" && !(s.isGroup && s.isSpectator)) return false;
                                 if (!keyword) return true;
                                 if (s.isGroup) return (s.groupName || "群聊").toLowerCase().includes(keyword);
                                 const name = s.alias || allChars.find(c => c.id === s.contactId)?.name || "";
@@ -312,7 +319,9 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                             if (!showMascot && regularItems.length === 0) {
                                 return (
                                     <div className="px-5 py-10 text-center text-[var(--c-icon)] ts-14">
-                                        暂无聊天记录，点击右上角「+」发起聊天
+                                        {listTab === "spectator"
+                                            ? "还没有在围观的会话。建群时勾「偷看模式」，那段对话就会出现在这里"
+                                            : "暂无聊天记录，点击右上角「+」发起聊天"}
                                     </div>
                                 );
                             }

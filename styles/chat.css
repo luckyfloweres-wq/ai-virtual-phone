@@ -161,12 +161,13 @@
 
 .chat-list-tabs {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 0 12px;
   overflow-x: auto;
   align-items: center;
   flex-shrink: 0;
   min-height: 52px;
+  scrollbar-width: none;
 }
 .chat-list-tabs::-webkit-scrollbar {
   display: none;
@@ -179,7 +180,9 @@
   margin: 0;
   background: var(--c-input);
   border: none;
-  padding: 0 18px;
+  padding: 0 14px;
+  flex: 0 0 auto;
+  white-space: nowrap;
   height: 32px;
   min-height: 32px;
   display: flex;
