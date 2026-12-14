@@ -1036,7 +1036,8 @@ function extractPairPrivateConversations(
       || session.groupName?.trim()
       || "对方";
     items.push({
-      id: `real_conv_${session.id}`,
+      // 用 real_pair_ 前缀，避免被当成「和用户本人的那个会话」（real_conv_ 会被改写成用户名）
+      id: `real_pair_${session.id}`,
       name: otherName,
       preview: getCheckPhoneRealChatText(latest),
       timeLabel: formatChatUiTime(latest.createdAt),
