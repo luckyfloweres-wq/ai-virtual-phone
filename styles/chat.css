@@ -2049,13 +2049,15 @@
   cursor: default;
 }
 
+/* 自定义 HTML 卡片完全由 APP 自己画：宿主不再垫白底、不再描边、不再投影，
+   否则卡片自带的圆角外面会多出一圈白边（白框里套一张卡）。 */
 .chat-app-custom-card {
   width: min(272px, calc(100vw - 96px));
   border-radius: 0;
-  overflow: hidden;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  background: #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.025);
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
 }
 
