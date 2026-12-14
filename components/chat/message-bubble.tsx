@@ -826,7 +826,7 @@ function AppCardBubble({ msg, characterId, characterName }: { msg: ChatMessage; 
 
     if (layout.html) {
         return (
-            <div className={`chat-app-custom-card${toneClass}`} data-disabled={cardOpenDisabled || undefined} style={style} onClick={openApp}>
+            <div className={`chat-app-custom-card${toneClass}${layout.glass ? " is-glass" : ""}`} data-disabled={cardOpenDisabled || undefined} style={style} onClick={openApp}>
                 <iframe
                     title={title}
                     className="chat-app-custom-card-frame"
@@ -910,6 +910,8 @@ type NormalizedAppCardLayout = {
     image: string;
     accentColor: string;
     background: string;
+    /** APP 要求宿主画液态玻璃底（真实 backdrop 模糊），HTML 只负责内容 */
+    glass: boolean;
     openDisabled: boolean;
     sections: Array<{
         title: string;
@@ -996,6 +998,7 @@ function normalizeAppCardLayout(value: unknown): NormalizedAppCardLayout {
         image: cardText(record.image ?? record.imageUrl, 2000),
         accentColor: cardText(record.accentColor, 40),
         background: cardText(record.background, 120),
+        glass: record.glass === true || record.cardGlass === true,
         openDisabled: record.openDisabled === true || record.clickDisabled === true || record.disabled === true || record.clickable === false,
         sections: normalizedSections,
         actions: actions.map(item => {

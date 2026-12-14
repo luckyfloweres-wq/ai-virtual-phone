@@ -2070,6 +2070,34 @@
   background: transparent;
 }
 
+/* 液态玻璃卡：宿主负责真正磨砂（同源文档才模糊得到壁纸），APP 只画内容和高光 */
+.chat-app-custom-card.is-glass {
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    linear-gradient(116deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.10) 24%, rgba(255, 255, 255, 0.02) 46%, rgba(255, 255, 255, 0.12) 78%, rgba(255, 255, 255, 0.30) 100%),
+    linear-gradient(178deg, rgba(255, 255, 255, 0.22), rgba(222, 234, 242, 0.16) 58%, rgba(210, 226, 237, 0.20));
+  border: 0.5px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    inset 0 -22px 30px -26px rgba(18, 34, 48, 0.45),
+    0 14px 30px -16px rgba(10, 24, 36, 0.45);
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+}
+
+/* 斜向流动高光，压在 iframe 之上（iframe 自身透明，点事件不拦） */
+.chat-app-custom-card.is-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(122deg, rgba(255, 255, 255, 0.4) 0%, rgba(255, 255, 255, 0) 32%, rgba(255, 255, 255, 0) 66%, rgba(255, 255, 255, 0.22) 100%);
+  mix-blend-mode: screen;
+}
+
 .chat-plus-custom-app-icon {
   width: 22px;
   height: 22px;
