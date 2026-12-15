@@ -22,9 +22,18 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
     const contacts = loadChatContacts();
     const chars = loadCharacters();
 
-    const enriched = contacts
-        .map(c => ({ ...c, char: chars.find(ch => ch.id === c.characterId) }))
-        .filter(c => c.char) as (typeof contacts[number] & { char: Character })[];
+    // 联系人排前面，其余角色也能选：围观本来就不把自己放进群，没必要先逐个加好友
+    const charById = new Map(chars.map(ch => [ch.id, ch] as const));
+    const contactIds = new Set(contacts.map(c => c.characterId));
+    type PickableMember = { characterId: string; char: Character; isContact: boolean };
+    const enriched: PickableMember[] = [
+        ...contacts
+            .map(c => ({ characterId: c.characterId, char: charById.get(c.characterId), isContact: true }))
+            .filter((item): item is PickableMember => Boolean(item.char)),
+        ...chars
+            .filter(ch => !contactIds.has(ch.id))
+            .map(ch => ({ characterId: ch.id, char: ch, isContact: false })),
+    ];
 
     const toggle = (id: string) => {
         setSelectedIds(prev => {
@@ -52,7 +61,7 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                     <>
                         <span className="modal-header-title">选择成员</span>
                         {enriched.length === 0 ? (
-                            <span className="menu-desc">暂无联系人，请先添加好友</span>
+                            <span className="menu-desc">还没有角色卡，请先创建角色</span>
                         ) : (
                             <div className="chat-contact-list">
                                 {enriched.map(c => {
@@ -70,7 +79,12 @@ export function GroupCreateModal({ onClose, onCreate }: GroupCreateModalProps) {
                                                     <ChatFallbackAvatar />
                                                 )}
                                             </div>
-                                            <span className="chat-contact-name">{c.char.name}</span>
+                                            <span className="chat-contact-name">
+                                                {c.char.name}
+                                                {!c.isContact && (
+                                                    <span className="ts-11 text-[var(--c-icon)]"> · 未加好友</span>
+                                                )}
+                                            </span>
                                         </div>
                                     );
                                 })}
