@@ -1172,7 +1172,8 @@ export function ChatSettingsPanel({
                         </div>
                         <input type="file" accept="image/*" onChange={e => handleImageUpload(e, setBackgroundImage, "backgroundImage")} className="hidden" />
                     </label>
-                    {session.isGroup ? (
+                    {/* 围观群/私聊围观里没有真实通话，通话背景用不上，整组不显示 */}
+                    {session.isSpectator ? null : session.isGroup ? (
                         <>
                             <div className="menu-item" style={{ cursor: "default" }}>
                                 <ChatInfoIcon icon={Video} color={BINDING_ACCENTS.voice} />
@@ -1218,6 +1219,7 @@ export function ChatSettingsPanel({
                             <input type="file" accept="image/*" onChange={e => handleImageUpload(e, setVideoBackground, "videoBackground")} className="hidden" />
                         </label>
                     )}
+                    {!session.isSpectator && (
                     <label className="menu-item">
                         <ChatInfoIcon icon={Mic} color={BINDING_ACCENTS.voice} />
                         <div className="menu-label-group"><span className="menu-label">语音通话背景</span></div>
@@ -1227,6 +1229,7 @@ export function ChatSettingsPanel({
                         </div>
                         <input type="file" accept="image/*" onChange={e => handleImageUpload(e, setVoiceBackground, "voiceBackground")} className="hidden" />
                     </label>
+                    )}
                 </div>
 
                 {/* Advanced */}
