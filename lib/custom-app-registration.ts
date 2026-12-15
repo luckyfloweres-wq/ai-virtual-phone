@@ -177,7 +177,14 @@ function findBuiltInPreset(presets: PresetConfig[]): PresetConfig | null {
 function attachPromptEntriesToBuiltInPreset(app: InstalledCustomApp, prompts: Prompt[]): number {
   if (prompts.length === 0) return 0;
   const presets = loadPresets();
-  const builtIn = findBuiltInPreset(presets);
+  // 目标预设：优先「设置 → 绑定 → 全局默认 → 预设」里选中的那个（实际在用的预设），
+  // 未设置或指向已删除预设时退回内置预设；原先写死 findBuiltInPreset，
+  // 会让应用自带条目永远落在内置预设里，用户自建预设取不到，表现为“装了没反应”。
+  const preferredPresetId = loadBindingConfig().globalDefaults?.presetId;
+  const preferredPreset = preferredPresetId
+    ? presets.find(item => item.id === preferredPresetId) ?? null
+    : null;
+  const builtIn = preferredPreset ?? findBuiltInPreset(presets);
   if (!builtIn) return 0;
   const prefix = customAppPromptPrefix(app.id);
   const promptIds = new Set(prompts.map(prompt => prompt.identifier));
