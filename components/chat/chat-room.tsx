@@ -446,6 +446,30 @@ function cancelOfflineGenerationRun(sessionId: string): boolean {
     return true;
 }
 
+// ── 线下生成的可跨页面存活状态 ───────────────────────────────
+// 聊天页一卸载，组件里的输入和流式预览就没了，看起来像「一回桌面就停了」。
+// 这一轮的用户输入和预览正文同步留一份在模块级，回到聊天页据此恢复「生成中」，
+// 生成本身不依赖组件，跑完照样把这一轮写进库，再靠事件通知已挂载的页面刷新。
+export const OFFLINE_TURN_SAVED_EVENT = "chat-offline-turn-saved";
+export const OFFLINE_DRAFT_KEY_PREFIX = "ai_phone_chat_offline_draft_";
+
+type OfflineUiSnapshot = { userText: string; preview: string; startedAt: number };
+const offlineUiSnapshots = new Map<string, OfflineUiSnapshot>();
+
+export function getOfflineUiSnapshot(sessionId: string): OfflineUiSnapshot | null {
+    return offlineUiSnapshots.get(sessionId) ?? null;
+}
+
+export function loadOfflineDraft(sessionId: string): string {
+    const raw = kvGet(OFFLINE_DRAFT_KEY_PREFIX + sessionId);
+    return typeof raw === "string" ? raw : "";
+}
+
+export function saveOfflineDraft(sessionId: string, text: string): void {
+    if (text && text.trim()) kvSet(OFFLINE_DRAFT_KEY_PREFIX + sessionId, text);
+    else kvRemove(OFFLINE_DRAFT_KEY_PREFIX + sessionId);
+}
+
 // ── Rich media reprocessing on mount ──────────────────────────
 
 const TIME_GAP = 1 * 60 * 1000;
@@ -933,6 +957,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     onToggleEmojiPanel: () => void;
     onSendText: (text: string) => boolean;
     onStopGeneration: () => void;
+    onDraftChange?: (text: string) => void;
 }>(function OfflineTextInputBar({
     isOfflineGenerating,
     isSpectator,
@@ -944,6 +969,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     onToggleEmojiPanel,
     onSendText,
     onStopGeneration,
+    onDraftChange,
 }, ref) {
     const [inputText, setInputText] = useState("");
     const inputTextRef = useRef("");
@@ -980,6 +1006,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
         clear: () => {
             inputTextRef.current = "";
             setInputText("");
+            onDraftChange?.("");
             resetTextareaHeight();
         },
         setText: setTextAndResize,
@@ -999,6 +1026,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
         if (!onSendText(trimmed)) return;
         inputTextRef.current = "";
         setInputText("");
+        onDraftChange?.("");
         resetTextareaHeight();
     };
 
@@ -1011,6 +1039,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
                 onChange={e => {
                     inputTextRef.current = e.target.value;
                     setInputText(e.target.value);
+                    onDraftChange?.(e.target.value);
                     e.target.style.height = "auto";
                     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
                 }}
@@ -1343,6 +1372,21 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const hasMoreRef = useRef(false);
     const offlineGenerationInputRef = useRef("");
     useEffect(() => () => { mountedRef.current = false; }, []);
+
+    // 线下这一轮在后台跑完（页面可能已卸载过）：回到/停在聊天页都刷新一次
+    useEffect(() => {
+        const onOfflineTurnSaved = (event: Event) => {
+            const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+            if (detail?.sessionId && detail.sessionId !== session.id) return;
+            setOfflineTurns(loadChatOfflineTurns(session.id));
+            setOfflineStreamPreview(null);
+            setIsOfflineGenerating(false);
+            setPendingOfflineUserText("");
+            offlineGenerationInputRef.current = "";
+        };
+        window.addEventListener(OFFLINE_TURN_SAVED_EVENT, onOfflineTurnSaved);
+        return () => window.removeEventListener(OFFLINE_TURN_SAVED_EVENT, onOfflineTurnSaved);
+    }, [session.id]);
     useEffect(() => { visibleMessagesRef.current = messages; }, [messages]);
     useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
     useChatBottomReserve(
@@ -1749,6 +1793,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineTarget(null);
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
+        const offlineSnap = getOfflineUiSnapshot(session.id);
+        if (offlineSnap) {
+            offlineGenerationInputRef.current = offlineSnap.userText;
+            setPendingOfflineUserText(offlineSnap.userText);
+            setIsOfflineGenerating(true);
+            setOfflineStreamPreview(offlineSnap.preview ? { content: offlineSnap.preview, summary: "" } : null);
+        } else {
+            const draft = loadOfflineDraft(session.id);
+            if (draft) requestAnimationFrame(() => offlineTextInputRef.current?.restoreIfEmpty(draft));
+        }
 
         // Prewarm sticker cache for all relevant characters, then load messages
         const allMsgs = loadChatMessages(session.id);
@@ -4177,6 +4231,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setIsOfflineGenerating(true);
         offlineStreamAccumRef.current = "";
         setOfflineStreamPreview(null);
+        offlineUiSnapshots.set(session.id, { userText: currentText, preview: "", startedAt: Date.now() });
+        saveOfflineDraft(session.id, "");
         const offlineRun = createOfflineGenerationRun(session.id);
         const offlineRunId = offlineRun.runId;
         const isCurrentOfflineRun = () => isOfflineGenerationRunActive(session.id, offlineRunId);
@@ -4204,6 +4260,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 .replace(/<[^>]+>/g, "")
                         ).trim();
                         setOfflineStreamPreview({ content: previewContent, summary: parsed.summary });
+                        const liveSnap = offlineUiSnapshots.get(session.id);
+                        if (liveSnap) liveSnap.preview = previewContent;
                     });
                 };
                 const result = session.isGroup
@@ -4325,6 +4383,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setOfflineTurns(baseTurns);
         setPendingOfflineUserText(retryInput);
         offlineGenerationInputRef.current = retryInput;
+        offlineUiSnapshots.set(session.id, { userText: retryInput, preview: "", startedAt: Date.now() });
+        saveOfflineDraft(session.id, "");
         setIsOfflineGenerating(true);
         offlineStreamAccumRef.current = "";
         setOfflineStreamPreview(null);
@@ -4354,6 +4414,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             .replace(/<[^>]+>/g, "")
                     ).trim();
                     setOfflineStreamPreview({ content: previewContent, summary: parsed.summary });
+                    const retrySnap = offlineUiSnapshots.get(session.id);
+                    if (retrySnap) retrySnap.preview = previewContent;
                 });
             };
             const result = session.isGroup
@@ -4381,6 +4443,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             showChatToast(`线下重试失败: ${error?.message || String(error)}`, 3000);
         } finally {
             if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
+            offlineUiSnapshots.delete(session.id);
+            window.dispatchEvent(new CustomEvent(OFFLINE_TURN_SAVED_EVENT, { detail: { sessionId: session.id } }));
             setPendingOfflineUserText("");
             offlineGenerationInputRef.current = "";
             setIsOfflineGenerating(false);
@@ -6238,6 +6302,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <OfflineTextInputBar
                     key={session.id}
                     ref={offlineTextInputRef}
+                    onDraftChange={(text: string) => saveOfflineDraft(session.id, text)}
                     isOfflineGenerating={isOfflineGenerating}
                     isSpectator={!!session.isGroup && !!session.isSpectator}
                     pairPrivate={pairPrivate}
