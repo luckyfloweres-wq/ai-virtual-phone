@@ -49,6 +49,80 @@ type ShoppingTranslationPreview = {
   translated: string;
 };
 
+function escapeShoppingHtml(value: string): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildShoppingReceiptCard(input: {
+  orderId: string;
+  paidAtLabel: string;
+  merchantLabel: string;
+  items: Array<{ title: string; quantityLabel: string; priceLabel: string }>;
+  orderAmount: string;
+  discount: string;
+  totalPayment: string;
+  characterName: string;
+}): { html: string; height: number } {
+  const ink = "rgba(14,18,24,";
+  const shown = input.items.slice(0, 5);
+  const restCount = input.items.length - shown.length;
+  const rows = shown
+    .map(
+      (item) =>
+        '<div class="it"><span class="nm">' +
+        escapeShoppingHtml(item.title) +
+        '</span><span class="qt">' +
+        escapeShoppingHtml(item.quantityLabel) +
+        '</span><span class="pr">' +
+        escapeShoppingHtml(item.priceLabel) +
+        "</span></div>",
+    )
+    .join("");
+  const more =
+    restCount > 0
+      ? `<div class="it more"><span class="nm">等 ${input.items.length} 件商品</span></div>`
+      : "";
+  const height = Math.min(340, 138 + shown.length * 21 + (restCount > 0 ? 18 : 0));
+  const html =
+    "<style>" +
+    "*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;overflow:hidden}" +
+    '.rc{height:100%;display:flex;flex-direction:column;padding:12px 14px 11px;font-family:-apple-system,"SF Pro Text","PingFang SC",system-ui,sans-serif;color:#0e1218}' +
+    ".hd{display:flex;align-items:center;gap:7px}" +
+    ".ico{width:18px;height:18px;border-radius:6px;background:linear-gradient(160deg,#ff8a3d,#e2571a);display:flex;align-items:center;justify-content:center;flex:0 0 auto}" +
+    ".ico svg{width:11px;height:11px;fill:#fff;opacity:.95}" +
+    `.brand{font-size:10.5px;letter-spacing:.3px;color:${ink}.5)}.brand b{color:${ink}.82);font-weight:600}` +
+    ".st{margin-left:auto;font-size:9.5px;padding:2px 7px;border-radius:20px;background:rgba(255,120,40,.14);color:#c2410c;font-weight:600;letter-spacing:.2px}" +
+    `.mt{margin-top:8px;font-size:10.5px;color:${ink}.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}` +
+    ".list{margin-top:7px;display:flex;flex-direction:column;gap:1px}" +
+    ".it{display:flex;align-items:baseline;gap:6px;font-size:11.5px;line-height:1.55}" +
+    `.nm{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${ink}.78)}` +
+    `.qt{flex:0 0 auto;font-size:10px;color:${ink}.38)}` +
+    `.pr{flex:0 0 auto;font-variant-numeric:tabular-nums;color:${ink}.7)}` +
+    `.more .nm{color:${ink}.4);font-size:10.5px}` +
+    `.dv{margin:8px 0 7px;border-top:1px dashed ${ink}.16)}` +
+    `.sm{display:flex;justify-content:space-between;font-size:10.5px;color:${ink}.45);line-height:1.6}` +
+    ".tt{display:flex;justify-content:space-between;align-items:baseline;margin-top:4px;font-size:13px;font-weight:600;letter-spacing:-.1px}" +
+    ".tt b{font-variant-numeric:tabular-nums}" +
+    `.ft{margin-top:auto;padding-top:8px;border-top:.5px solid ${ink}.1);display:flex;justify-content:space-between;gap:8px;font-size:9.5px;color:${ink}.38)}` +
+    ".ft span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    "</style>" +
+    '<div class="rc"><div class="hd"><span class="ico"><svg viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-2-1.2-2 1.2-2-1.2-2 1.2-2-1.2L7 20V5a1 1 0 0 1 1-1zm2 4v1.6h6V8H9zm0 3.4v1.6h6v-1.6H9z"/></svg></span>' +
+    '<span class="brand"><b>Shopping</b> · 代付小票</span><span class="st">已付款</span></div>' +
+    `<div class="mt">${escapeShoppingHtml(input.merchantLabel)} · ${escapeShoppingHtml(input.paidAtLabel)}</div>` +
+    `<div class="list">${rows}${more}</div>` +
+    '<div class="dv"></div>' +
+    `<div class="sm"><span>商品合计</span><span>${escapeShoppingHtml(input.orderAmount)}</span></div>` +
+    `<div class="sm"><span>优惠</span><span>${input.discount ? "-" + escapeShoppingHtml(input.discount) : "—"}</span></div>` +
+    `<div class="tt"><span>实付</span><b>${escapeShoppingHtml(input.totalPayment)}</b></div>` +
+    `<div class="ft"><span>${escapeShoppingHtml(input.orderId)}</span><span>由我付 · ${escapeShoppingHtml(input.characterName)}收</span></div>` +
+    "</div>";
+  return { html, height };
+}
+
 const SHOPPING_TABS: Array<{ id: ShoppingTabId; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Home", icon: Home },
   { id: "orders", label: "Orders", icon: Truck },
@@ -320,19 +394,47 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
     setSelectedTab("orders");
     setSelectedOrderId(orderId);
     setCheckoutMessage(`已结账 ${formatShoppingAmount(totalPayment)}，订单已写进 TA 手机的 Orders。`);
+    const itemsHistory = items
+      .map((item) => `${item.title} ${item.quantityLabel} ${item.priceLabel}`)
+      .join("、");
+    const historyText = `[我替${character.name}结清了购物车：${itemsHistory}；实付 ${formatShoppingAmount(totalPayment)}${discount > 0 ? `，已优惠 ${formatShoppingAmount(discount)}` : ""}；订单 ${orderId}]`;
+    const receipt = buildShoppingReceiptCard({
+      orderId,
+      paidAtLabel: order.timeLabel,
+      merchantLabel,
+      items,
+      orderAmount: formatShoppingAmount(orderAmount),
+      discount: discount > 0 ? formatShoppingAmount(discount) : "",
+      totalPayment: formatShoppingAmount(totalPayment),
+      characterName: character.name,
+    });
     try {
       const session = createOrGetSession(character.id);
       pushChatMessage({
         sessionId: session.id,
         role: "user",
-        content: [
-          "（购物车我结了）",
-          `${items.length} 件 · ${formatShoppingAmount(totalPayment)}${discount > 0 ? `（优惠 ${formatShoppingAmount(discount)}）` : ""}`,
-          ...items.map((item) => `· ${item.title} ${item.quantityLabel} ${item.priceLabel}`),
-          `订单号 ${orderId}，在你手机的 Orders 里，等收货就行。`,
-        ].join("\n"),
+        content: historyText,
         status: "sent",
         origin: "custom_app",
+        mediaType: "app_card",
+        mediaData: {
+          appName: "Shopping",
+          appCardTitle: "购物车已结清",
+          appCardBody: itemsHistory,
+          appCardSummary: `替${character.name}结账 ${formatShoppingAmount(totalPayment)}`,
+          appCardLayout: {
+            appLabel: "Shopping · 代付小票",
+            title: "购物车已结清",
+            subtitle: merchantLabel,
+            body: itemsHistory,
+            height: receipt.height,
+            glass: true,
+            openDisabled: true,
+            html: receipt.html,
+          },
+          appHistoryText: historyText,
+          appHistoryRole: "user",
+        },
       });
     } catch {
       /* 聊天侧失败不影响结账结果 */
