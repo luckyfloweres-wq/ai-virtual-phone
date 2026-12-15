@@ -19,6 +19,10 @@ import type {
 import { generateCheckPhoneShopping } from "@/lib/checkphone-engine";
 import { clearPhoneSnapshot, loadPhoneSnapshot, savePhoneSnapshot } from "@/lib/checkphone-storage";
 import { splitBilingualText } from "@/lib/bilingual-text";
+import { createOrGetSession, pushChatMessage } from "@/lib/chat-storage";
+import { buildShoppingShippingTimeline } from "@/lib/shopping-payment-request";
+import { loadWalletState, payWithWalletBalance, payWithWalletCard } from "@/lib/wallet-storage";
+import { saveMemoryEntry } from "@/lib/memory-storage";
 
 type CheckPhoneShoppingPageProps = {
   character: Character;
@@ -134,6 +138,10 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
   const [debugRawOutput, setDebugRawOutput] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [translationPreview, setTranslationPreview] = useState<ShoppingTranslationPreview | null>(null);
+  const [deselectedCartIds, setDeselectedCartIds] = useState<string[]>([]);
+  const [paying, setPaying] = useState(false);
+  const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,6 +180,16 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
       snapshot?.updatedAt,
     );
     if (payload) {
+      const keptOrders = (snapshot?.payload?.orders ?? []).filter(
+        (order) => order.paymentStatus === "paid_by_user",
+      );
+      if (keptOrders.length > 0) {
+        const knownIds = new Set(payload.orders.map((order) => order.id));
+        payload.orders = [
+          ...keptOrders.filter((order) => !knownIds.has(order.id)),
+          ...payload.orders,
+        ].slice(0, 24);
+      }
       const now = new Date().toISOString();
       const nextSnapshot: CheckPhoneSnapshot<CheckPhoneShoppingPayload> = {
         id: `${character.id}:shopping`,
@@ -194,6 +212,151 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
     setLoaded(true);
   }
 
+  function toggleCartSelection(itemId: string) {
+    setCheckoutError(null);
+    setCheckoutMessage(null);
+    setDeselectedCartIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId],
+    );
+  }
+
+  async function handleCheckout() {
+    if (paying || !snapshot) return;
+    const current = snapshot.payload;
+    const items = current.cartItems.filter((item) => !deselectedCartIds.includes(item.id));
+    if (items.length === 0) return;
+    const orderAmount = items.reduce(
+      (sum, item) => sum + parseShoppingAmount(item.priceLabel) * parseShoppingQuantity(item.quantityLabel),
+      0,
+    );
+    const discount = calculateShoppingDiscount(items, orderAmount);
+    const totalPayment = Math.max(0, orderAmount - discount);
+    if (totalPayment <= 0) return;
+    setPaying(true);
+    setCheckoutError(null);
+    setCheckoutMessage(null);
+    const now = new Date();
+    const orderId = `cp_order_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`;
+    const merchantLabel =
+      items.length === 1 ? items[0].merchantLabel : `${items[0].merchantLabel} 等 ${items.length} 件`;
+    const paymentTitle = `替${character.name}结账`;
+    const paymentDetail = items.map((item) => `${item.title} ${item.quantityLabel}`).join("、").slice(0, 380);
+    const wallet = loadWalletState();
+    let payment = payWithWalletBalance({
+      amount: totalPayment,
+      title: paymentTitle,
+      detail: paymentDetail,
+      category: "购物",
+      relatedOrderId: orderId,
+    });
+    if (!payment.ok) {
+      const fallbackCardId = wallet.defaultCardId || wallet.cards[0]?.id || "";
+      if (fallbackCardId) {
+        payment = payWithWalletCard({
+          cardId: fallbackCardId,
+          amount: totalPayment,
+          title: paymentTitle,
+          detail: paymentDetail,
+          category: "购物",
+          relatedOrderId: orderId,
+        });
+      }
+    }
+    if (!payment.ok) {
+      setCheckoutError(payment.error || "付款失败，先去钱包里补点余额。");
+      setPaying(false);
+      return;
+    }
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const order: CheckPhoneShoppingOrder = {
+      id: orderId,
+      statusLabel: "待发货",
+      timeLabel: `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      totalLabel: formatShoppingAmount(totalPayment),
+      merchantLabel,
+      summary: items.map((item) => `${item.title} ${item.quantityLabel}`).join(" / "),
+      note: "由我代付",
+      items: items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        merchantLabel: item.merchantLabel,
+        priceLabel: item.priceLabel,
+        quantityLabel: item.quantityLabel,
+        subtitle: item.subtitle,
+        detail: item.detail,
+        previewIcon: item.previewIcon,
+        tone: item.tone,
+      })),
+      shippingTimeline: buildShoppingShippingTimeline(orderId, now, {
+        refreshPrompt: "",
+        searchPrompt: "",
+        deliveryMinMinutes: 90,
+        deliveryMaxMinutes: 240,
+      }),
+      paymentStatus: "paid_by_user",
+      paymentCardLabel: payment.transaction?.accountType === "card" ? "我的银行卡" : "我的钱包",
+      paymentTransactionId: payment.transaction?.id,
+      paidAt: now.toISOString(),
+    };
+    const nextPayload: CheckPhoneShoppingPayload = {
+      ...current,
+      cartItems: current.cartItems.filter((item) => !items.some((picked) => picked.id === item.id)),
+      orders: [order, ...current.orders].slice(0, 24),
+    };
+    const stamp = new Date().toISOString();
+    const nextSnapshot: CheckPhoneSnapshot<CheckPhoneShoppingPayload> = {
+      id: `${character.id}:shopping`,
+      characterId: character.id,
+      appId: "shopping",
+      generatedAt: snapshot.generatedAt ?? stamp,
+      updatedAt: stamp,
+      summary: snapshot.summary,
+      payload: nextPayload,
+    };
+    await savePhoneSnapshot(nextSnapshot);
+    setSnapshot(nextSnapshot);
+    setDeselectedCartIds([]);
+    setSelectedProduct(null);
+    setSelectedTab("orders");
+    setSelectedOrderId(orderId);
+    setCheckoutMessage(`已结账 ${formatShoppingAmount(totalPayment)}，订单已写进 TA 手机的 Orders。`);
+    try {
+      const session = createOrGetSession(character.id);
+      pushChatMessage({
+        sessionId: session.id,
+        role: "user",
+        content: [
+          "（购物车我结了）",
+          `${items.length} 件 · ${formatShoppingAmount(totalPayment)}${discount > 0 ? `（优惠 ${formatShoppingAmount(discount)}）` : ""}`,
+          ...items.map((item) => `· ${item.title} ${item.quantityLabel} ${item.priceLabel}`),
+          `订单号 ${orderId}，在你手机的 Orders 里，等收货就行。`,
+        ].join("\n"),
+        status: "sent",
+        origin: "custom_app",
+      });
+    } catch {
+      /* 聊天侧失败不影响结账结果 */
+    }
+    try {
+      await saveMemoryEntry({
+        id: `mem_cart_${orderId}`,
+        characterId: character.id,
+        sourceApp: "shopping",
+        type: "long_term",
+        content: `我替${character.name}结清了他的购物车：${items
+          .map((item) => `${item.title} ${item.quantityLabel}`)
+          .join("、")}，共 ${formatShoppingAmount(totalPayment)}（订单 ${orderId}）。`,
+        importance: 0.55,
+        createdAt: stamp,
+        updatedAt: stamp,
+        metadata: { orderId, total: totalPayment, app: "checkphone-shopping" },
+      });
+    } catch {
+      /* 记忆写入失败不阻塞 */
+    }
+    setPaying(false);
+  }
+
   async function handleClear() {
     if (loading) return;
     await clearPhoneSnapshot(character.id, "shopping");
@@ -213,8 +376,12 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
     () => payload?.orders.find((order) => order.id === selectedOrderId) ?? null,
     [payload, selectedOrderId],
   );
+  const cartSelection = useMemo(() => {
+    const items = payload?.cartItems ?? [];
+    return items.filter((item) => !deselectedCartIds.includes(item.id));
+  }, [payload?.cartItems, deselectedCartIds]);
   const cartTotals = useMemo(() => {
-    const cartItems = payload?.cartItems ?? [];
+    const cartItems = cartSelection;
     const orderAmount = cartItems.reduce(
       (sum, item) => sum + parseShoppingAmount(item.priceLabel) * parseShoppingQuantity(item.quantityLabel),
       0,
@@ -225,7 +392,7 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
       discount,
       totalPayment: Math.max(0, orderAmount - discount),
     };
-  }, [payload?.cartItems]);
+  }, [cartSelection]);
 
   const subtitle = selectedProduct
     ? selectedProduct.tagLabel
@@ -386,6 +553,9 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
               {selectedTab === "cart" && (
                 <section style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
                   <h2 style={{ fontSize: "calc(19px*var(--app-text-scale,1))", fontWeight: "bold", color: "#222", margin: "0 0 8px 4px" }}>Cart</h2>
+                  {checkoutMessage ? (
+                    <div style={{ background: "#fff4ec", borderRadius: "14px", padding: "12px 14px", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#c2410c" }}>{checkoutMessage}</div>
+                  ) : null}
                   {payload.cartItems.map((item) => (
                     <button
                       key={item.id}
@@ -396,6 +566,30 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
                       }}
                       style={{ width: "100%", minWidth: 0, maxWidth: "100%", boxSizing: "border-box", background: "#fff", borderRadius: "16px", padding: "16px", display: "flex", alignItems: "center", border: "none", boxShadow: "0 4px 20px rgba(0,0,0,0.03)", gap: "16px", textAlign: "left" }}
                     >
+                      <span
+                        role="checkbox"
+                        aria-checked={!deselectedCartIds.includes(item.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleCartSelection(item.id);
+                        }}
+                        style={{
+                          width: "20px",
+                          height: "20px",
+                          borderRadius: "50%",
+                          border: deselectedCartIds.includes(item.id) ? "2px solid #e2e2e2" : "none",
+                          background: deselectedCartIds.includes(item.id) ? "#fff" : "#ff6b00",
+                          color: "#fff",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: 12,
+                          lineHeight: 1,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {deselectedCartIds.includes(item.id) ? "" : "✓"}
+                      </span>
                       <div style={{ width: "80px", height: "80px", background: "#f5f5f5", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "calc(36px*var(--app-text-scale,1))", flexShrink: 0 }}>
                         {item.previewIcon}
                       </div>
@@ -430,7 +624,23 @@ export function CheckPhoneShoppingPage({ character, onBack }: CheckPhoneShopping
                          <span>Total Payment</span>
                          <span>{formatShoppingAmount(cartTotals.totalPayment)}</span>
                        </div>
-                       <button style={{ width: "100%", background: "#ff6b00", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}>Checkout</button>
+                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "calc(11px*var(--app-text-scale,1))", color: "#999", marginBottom: "10px" }}>
+                         <span>已选 {cartSelection.length} / {payload.cartItems.length} 件</span>
+                         <span>由我付款，订单写进 TA 的手机</span>
+                       </div>
+                       <button
+                         type="button"
+                         disabled={paying || cartSelection.length === 0}
+                         onClick={() => {
+                           void handleCheckout();
+                         }}
+                         style={{ width: "100%", background: cartSelection.length === 0 ? "#f3d2b8" : "#ff6b00", color: "#fff", borderRadius: "24px", padding: "14px 0", fontSize: "calc(14px*var(--app-text-scale,1))", fontWeight: "bold", border: "none" }}
+                       >
+                         {paying ? "结账中..." : cartSelection.length === 0 ? "先选几件" : `替他结账 ${formatShoppingAmount(cartTotals.totalPayment)}`}
+                       </button>
+                       {checkoutError ? (
+                         <div style={{ marginTop: "10px", fontSize: "calc(12px*var(--app-text-scale,1))", color: "#d93f3f" }}>{checkoutError}</div>
+                       ) : null}
                      </div>
                   )}
                 </section>
