@@ -1,4 +1,6 @@
-// 聊天 · 围观分类（spectator-tab）v1.5.0（内置版）
+// 聊天 · 围观分类（spectator-tab）v1.6.0（内置版）
+// v1.6.0：站点源码已原生提供 Watching 分类（All / Private / Groups / Watching，进页面即终态，不再闪现）。
+//         检测到宿主已有 Watching 分类时插件自动退场，不重复插按钮；老版本升级后自动静默。
 // v1.5.0：分类名固定为 Watching、不再带数量；旧配置里的「围观」自动迁移成 Watching。
 // 在 Chats 的 All / Private / Groups 后面加一个「围观」，只留下你是围观身份的群。
 // 纯 DOM 层：不动仓库、不改 React state，识别靠会话数据 + 行元素的 React props。
@@ -30,7 +32,7 @@ export default {
         id: "spectator-tab",
         name: "围观分类",
         apiVersion: 1,
-        version: "1.5.0",
+        version: "1.6.0",
         author: "小笼包",
         description: "聊天列表多一个 Watching 分类：只列出你是围观身份的群，跟 All / Private / Groups 一样点。",
         permissions: ["ui", "chat.read"],
@@ -331,8 +333,24 @@ export default {
         }
 
         // ── 守护循环 ─────────────────────────────────────────
+        function hasNativeWatching(tabsList) {
+            return tabsList.some(function (tabs) {
+                return hostTabs(tabs).some(function (b) {
+                    return String(b.textContent || "").trim().toLowerCase() === "watching";
+                });
+            });
+        }
+
         function tick() {
             const tabsList = allTabs();
+
+            // 宿主已原生支持 Watching 分类 → 插件退场，避免出现两个同名分类
+            if (tabsList.length && hasNativeWatching(tabsList)) {
+                if (st.mode) exit();
+                Array.prototype.forEach.call(doc.querySelectorAll("[data-mjw-tab]"), function (n) { n.remove(); });
+                st.diag = { tabs: true, btn: false, spec: spectatorSessions().length, mode: false, native: true };
+                return;
+            }
 
             if (!tabsList.length) {
                 if (st.mode) exit();
