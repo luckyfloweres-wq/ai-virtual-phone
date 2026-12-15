@@ -119,6 +119,21 @@ function buildChatLookups(steps) {
     };
 }
 
+function visibleCharacterIds(lookups) {
+    var ids = new Set();
+    lookups.contacts.forEach(function (contact) {
+        if (contact && contact.characterId) ids.add(contact.characterId);
+    });
+    lookups.sessions.forEach(function (session) {
+        if (!session) return;
+        if (!session.isGroup && session.contactId) ids.add(session.contactId);
+        if (session.isGroup && Array.isArray(session.participantIds)) {
+            session.participantIds.forEach(function (id) { if (id) ids.add(id); });
+        }
+    });
+    return ids;
+}
+
 function requestAsPromise(request) {
     return new Promise(function (resolve, reject) {
         request.onsuccess = function () { resolve(request.result); };
@@ -557,7 +572,11 @@ return [
 const PEOPLE_SCRIPT = `
 ${COMMON_HELPERS}
 
-var characters = localRecords(steps.characters);
+var lookups = buildChatLookups(steps);
+var visibleIds = visibleCharacterIds(lookups);
+var characters = localRecords(steps.characters).filter(function (character) {
+    return character && visibleIds.has(character.id);
+});
 var limit = clampNumber(input.limit, 30, 80);
 var query = normalizeQuery(input.query);
 var rows = characters.map(function (character) {
