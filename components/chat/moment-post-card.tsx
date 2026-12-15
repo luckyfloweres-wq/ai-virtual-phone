@@ -40,6 +40,14 @@ function MomentDefaultAvatar({ alt = "" }: { alt?: string }) {
 
 export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentComposer, onOpenReplyComposer }: Props) {
     const [comments, setComments] = useState<MomentComment[]>(() => loadMomentComments(post.id));
+    // 朋友圈的 NPC 评论按 createdAt 往后错峰写入：到点的才显示，避免同一秒全冒出来
+    const [nowTs, setNowTs] = useState(() => Date.now());
+    const hasFutureComment = comments.some((c) => new Date(c.createdAt).getTime() > nowTs);
+    useEffect(() => {
+        if (!hasFutureComment) return;
+        const timer = window.setInterval(() => setNowTs(Date.now()), 4000);
+        return () => window.clearInterval(timer);
+    }, [hasFutureComment]);
     const [showPhotoPromptEditor, setShowPhotoPromptEditor] = useState(false);
     const [photoPromptDraft, setPhotoPromptDraft] = useState("");
     const [photoRegenerating, setPhotoRegenerating] = useState(false);
@@ -251,7 +259,11 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
 
     // Liked names list
     const likeNames = post.likes.map(l => getAuthorName(l.authorType, l.authorId, l.authorName));
-    const commentThreads = useMemo(() => buildTwoLevelMomentThreads(comments), [comments]);
+    const visibleComments = useMemo(
+        () => comments.filter((c) => new Date(c.createdAt).getTime() <= nowTs),
+        [comments, nowTs],
+    );
+    const commentThreads = useMemo(() => buildTwoLevelMomentThreads(visibleComments), [visibleComments]);
     const fallbackPhotoDescription = post.photoDescription && !post.photoUrl
         ? post.photoDescription
         : null;
@@ -597,7 +609,7 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
             </div>
 
             {/* Likes + Comments section */}
-            {(likeNames.length > 0 || comments.length > 0) && (
+            {(likeNames.length > 0 || visibleComments.length > 0) && (
                 <div className="feed-feedback-section w-full flex flex-col gap-2 mb-3 mt-1">
                     {/* Likes row */}
                     {likeNames.length > 0 && (
@@ -612,7 +624,7 @@ export function MomentPostCard({ post, onUpdate, onRequestDelete, onOpenCommentC
                     )}
 
                     {/* Comments list */}
-                    {comments.length > 0 && (
+                    {visibleComments.length > 0 && (
                         <div className="feed-comments flex flex-col gap-1 w-full mt-1">
                             {commentThreads.map(({ root, replies }) => {
                                 const rootName = getAuthorName(root.authorType, root.authorId, root.authorName);
