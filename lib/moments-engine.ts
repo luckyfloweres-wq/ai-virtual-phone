@@ -615,7 +615,13 @@ async function generateNPCReactionsViaLLM(
         const lines = commentBlock.split("\n").map(l => l.trim()).filter(Boolean);
         const npcCommentBatchStart = Date.now();
         let npcCommentBatchOffset = 0;
-        const nextNpcCommentCreatedAt = () => new Date(npcCommentBatchStart + npcCommentBatchOffset++).toISOString();
+        // 同一批 NPC 评论原先只相差 1ms，前端会在同一秒全部冒出来；改成按 commentGapSec 错峰写入，
+        // 前端按 createdAt 到点才显示，看起来才是「一个个陆续评论 / 互相回评」。
+        const npcCommentGapSec = Math.max(5, loadMomentsConfig().commentGapSec || 60);
+        const nextNpcCommentCreatedAt = () => {
+            npcCommentBatchOffset += npcCommentGapSec * (0.6 + Math.random() * 1.2) * 1000;
+            return new Date(npcCommentBatchStart + npcCommentBatchOffset).toISOString();
+        };
         for (const line of lines) {
             // Try "昵称 回复 被回复者: 内容" format first
             const replyMatch = line.match(/^(.+?)\s+回复\s+(.+?)\s*[:：]\s*(.+)$/);

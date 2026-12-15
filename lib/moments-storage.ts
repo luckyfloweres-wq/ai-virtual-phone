@@ -149,10 +149,19 @@ export function loadMomentComments(postId: string): MomentComment[] {
 }
 
 export function addMomentComment(comment: Omit<MomentComment, "id" | "createdAt"> & { createdAt?: string }): MomentComment {
+    // 评论可能被安排在未来时间点（NPC 批量评论错峰）：回复不能早于它回复的那条评论
+    const baseCreatedAt = comment.createdAt ?? new Date().toISOString();
+    let finalCreatedAt = baseCreatedAt;
+    if (comment.replyToCommentId) {
+        const parent = loadAllMomentComments().find((item) => item.id === comment.replyToCommentId);
+        if (parent && parent.createdAt > finalCreatedAt) {
+            finalCreatedAt = new Date(new Date(parent.createdAt).getTime() + 1000).toISOString();
+        }
+    }
     const newComment: MomentComment = {
         ...comment,
         id: generateId("mc"),
-        createdAt: comment.createdAt ?? new Date().toISOString(),
+        createdAt: finalCreatedAt,
     };
     _commentsCache = [...loadAllMomentComments(), newComment];
     dbPutComment(newComment);
