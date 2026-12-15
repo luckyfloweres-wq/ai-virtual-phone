@@ -1161,7 +1161,13 @@ function mergeChatPayload(
   // 只拦用户名（防伪造）和角色自己的名字（防自聊）；其他角色卡不再一刀切拉黑，
   // 否则生成的同世界配角（也是角色卡）永远进不了补充会话/动态/联系人
   const blockedNpcOnlyNames = new Set<string>(
-    [normalizeEntityName(userName), normalizeEntityName(characterName)].filter(Boolean),
+    [
+      normalizeEntityName(userName),
+      normalizeEntityName(characterName),
+      // 小卷是宿主桌面助手，不属于角色手机；模型偶尔会把她当联系人写进来，先兜底拦掉
+      normalizeEntityName("小卷"),
+      normalizeEntityName("小卷助手"),
+    ].filter(Boolean),
   );
   const realConversationNames = new Set(realPayload.conversations.map((item) => normalizeEntityName(item.name)).filter(Boolean));
   const realGroupNames = new Set(realPayload.groups.map((item) => normalizeEntityName(item.name)).filter(Boolean));
@@ -1248,7 +1254,7 @@ async function buildCheckPhoneAppMessages(
     retrieveCoreMemoriesForPrompt(characterId, memConfig).catch(() => null),
   ]);
 
-  return assemblePromptPayload({
+  const llmMessages = assemblePromptPayload({
     character,
     history: [],
     preset,
@@ -1272,6 +1278,17 @@ async function buildCheckPhoneAppMessages(
       settings.bilingualTranslationPrompt,
     ),
   });
+  // 小卷是宿主 App 的桌面助手，不在这台手机里；明确写死，避免被生成成联系人或聊天对象
+  llmMessages.push({
+    role: "system",
+    content: [
+      "### 手机里没有「小卷」",
+      "小卷是宿主 App 的桌面 AI 助手，不在这台手机里。",
+      "这台手机的联系人、会话、群聊、朋友圈/动态、备忘录、应用列表都不会出现小卷，也不会出现类似的私人 AI 助手。",
+      "不要把小卷写成联系人、聊天对象、群成员或朋友；也不要暗示这台手机上有一个「助手」在替角色做事。",
+    ].join("\n"),
+  });
+  return llmMessages;
 }
 
 function normalizeNotesPayload(payload: unknown): CheckPhoneNotesPayload | null {
