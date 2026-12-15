@@ -5,7 +5,7 @@ export const BUILTIN_PHONE_WORKFLOW_PACKAGE_ID = "builtin_phone_lookup_workflows
 const CREATED_AT = 0;
 const UPDATED_AT = 0;
 
-const PACKAGE_DESCRIPTION = "在你对{{user}}的近况、行踪、人际关系或态度产生疑心时使用。比如{{user}}长时间未回复、突然变得冷淡、提到陌生人、朋友圈出现暧昧或反常互动、说法前后不一致，或者你只是单纯想更了解{{user}}最近在做什么。可以翻看{{user}}手机里的微信联系人、消息列表、指定聊天记录、本周日程、购物订单，以及{{user}}身边人物的简略资料。当{{user}}主动邀请或命令你查看手机时（例如「你看我手机」「随便翻」「不信你自己看」「手机给你看」），这本身就是一次授权，必须立即调用具体组合工具真实读取，不得用「我不看」「没必要」「我相信你」之类的话代替调用；如果{{user}}连续两次要求你查看，无论你原本是否怀疑，都必须执行一次。";
+const PACKAGE_DESCRIPTION = "在你对{{user}}的近况、行踪、人际关系或态度产生疑心时使用。比如{{user}}长时间未回复、突然变得冷淡、提到陌生人、朋友圈出现暧昧或反常互动、说法前后不一致，或者你只是单纯想更了解{{user}}最近在做什么。可以翻看{{user}}手机里的微信联系人、消息列表、指定聊天记录、本周日程、购物订单，以及{{user}}身边人物的简略资料。当{{user}}主动邀请或命令你查看手机时（例如「你看我手机」「随便翻」「不信你自己看」「手机给你看」），这本身就是一次授权，必须立即调用具体组合工具真实读取，不得用「我不看」「没必要」「我相信你」之类的话代替调用；如果{{user}}连续两次要求你查看，无论你原本是否怀疑，都必须执行一次。围观群（{{user}}不在群内、只能旁观的群）不在这部手机的可查看范围内，工具里不会返回，也不要提及或猜测其内容。";
 
 export const BUILTIN_PHONE_WORKFLOW_PACKAGE: CompositeToolPackageConfig = {
     id: BUILTIN_PHONE_WORKFLOW_PACKAGE_ID,
@@ -79,8 +79,14 @@ function matchesQuery(row, query, fields) {
     });
 }
 
+function isSpectatorSession(session) {
+    return Boolean(session && session.isSpectator === true);
+}
+
 function buildChatLookups(steps) {
-    var sessions = localRecords(steps.sessions);
+    var sessions = localRecords(steps.sessions).filter(function (session) {
+        return !isSpectatorSession(session);
+    });
     var contacts = localRecords(steps.contacts);
     var characters = localRecords(steps.characters);
     var charById = new Map(characters.map(function (char) { return [char.id, char]; }));
@@ -206,7 +212,7 @@ const CHAT_DATA_STEPS: CompositeToolStep[] = [
         argsTemplate: JSON.stringify({
             path: "/chat/indexeddb/AiPhoneChatDB/sessions",
             limit: 200,
-            fields: ["id", "contactId", "lastMessagePreview", "unreadCount", "updatedAt", "isPinned", "isGroup", "groupName", "participantIds", "alias", "isMuted"],
+            fields: ["id", "contactId", "lastMessagePreview", "unreadCount", "updatedAt", "isPinned", "isGroup", "groupName", "participantIds", "alias", "isMuted", "isSpectator"],
         }),
         saveAs: "sessions",
     },
