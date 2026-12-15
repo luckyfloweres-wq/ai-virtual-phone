@@ -1994,6 +1994,45 @@ export async function buildChatPromptMessages(
             content: "本次自定义 APP AI 任务只输出严格 JSON。不要输出 Markdown 代码块、解释文字或聊天富媒体指令。",
         });
     }
+    // 线下模式补「断场桥接」：线下记录只有线下轮次，模型容易把上一轮线下当成刚刚发生，
+    // 无视这期间线上的聊天、朋友圈、剧情与日程，直接从昨天的场景往下演。
+    if (isOfflineMode) {
+        const lastOfflineAtMs = history.reduce((latest, msg) => {
+            if (msg.role !== "assistant") return latest;
+            const at = new Date(msg.createdAt).getTime();
+            return Number.isFinite(at) && at > latest ? at : latest;
+        }, 0);
+        const gapMinutes = lastOfflineAtMs > 0 ? Math.round((now.getTime() - lastOfflineAtMs) / 60000) : 0;
+        if (gapMinutes >= 30) {
+            const formatGapLabel = (minutes: number): string => {
+                if (minutes < 60) return minutes + " 分钟";
+                const hours = Math.floor(minutes / 60);
+                const restMinutes = minutes % 60;
+                if (hours < 24) return restMinutes > 0 ? hours + " 小时 " + restMinutes + " 分钟" : hours + " 小时";
+                const days = Math.floor(hours / 24);
+                const restHours = hours % 24;
+                return restHours > 0 ? days + " 天 " + restHours + " 小时" : days + " 天";
+            };
+            const lastOfflineLabel = new Date(lastOfflineAtMs).toLocaleString("zh-CN", { hour12: false });
+            const inBetweenAll: string[] = [];
+            for (const item of unifiedRecentItems) {
+                if (item.kind !== "event") continue;
+                if (new Date(item.timestamp).getTime() <= lastOfflineAtMs) continue;
+                inBetweenAll.push("- " + item.text.replace(/\s+/g, " ").slice(0, 140));
+            }
+            const inBetweenLines = inBetweenAll.slice(-12);
+            llmMessages.push({
+                role: "system",
+                content: [
+                    "### 线下场景接续（重要）",
+                    "上一轮线下对话发生在 " + lastOfflineLabel + "，距离现在已过去 " + formatGapLabel(gapMinutes) + "。",
+                    "这期间（线上聊天、朋友圈、剧情、日程等）发生过：",
+                    inBetweenLines.length > 0 ? inBetweenLines.join("\n") : "（这段时间没有新的线上事件记录）",
+                    "请从「现在」这个时间点接着往下演：不要把场景、时间、心情停在上一轮线下；上一轮线下若是昨天或更早，默认那段时间已经过去，可以自然提到期间发生的事，但不要逐条复述。",
+                ].join("\n"),
+            });
+        }
+    }
     // 两人会话 = 私聊：把「这不是群、没有群主、没有第三人」的语境塞在最后一条 system 里，
     // 抵消群聊提示词带来的「群里还有别人」脑补。
     if (isPairPrivateSession(session)) {
