@@ -2820,6 +2820,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             reasoningText?: string;
             /** 流式生成场景：用户已看过内容逐段长出，落库立即放出、跳过模拟打字节奏 */
             instantReveal?: boolean;
+            /** 非流式一次拿到整段回复：即使会话开了流式，也按节奏逐条放出 */
+            forceStagger?: boolean;
         } & GenerationRunGuard,
     ): Promise<{ hasVisible: boolean; stateValues: StateValue[]; triggerCall?: "voice" | "video"; hasDecline?: boolean }> => {
         throwIfGenerationStopped(options);
@@ -3000,7 +3002,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         // Display messages one by one with staggered delays; update preview and notice with the same rhythm.
         // 流式预览已经按段展示过一遍时（instantReveal）直接全部放出，避免二次「重播」。
-        if (messageDrafts.length <= 1 || options?.instantReveal) {
+        // 非流式一次收到的整段回复：即使会话开了流式（instantReveal），也按节奏逐条放出
+        const shouldStagger = messageDrafts.length > 1 && (options?.forceStagger === true || !options?.instantReveal);
+        if (!shouldStagger) {
             messageDrafts.forEach(publishVisibleMessage);
         } else {
             publishVisibleMessage(messageDrafts[0]);
@@ -3231,6 +3235,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const isCurrentGeneration = () => isGenerationRunActive(session.id, generationRunId);
         const generationGuard: GenerationRunGuard = { signal: generationRun.controller.signal, isActive: isCurrentGeneration };
         let shouldRunDeclineReply = false;
+        let sawStreamDelta = false;
 
         isGeneratingRef.current = true;
         setIsGenerating(true);
@@ -3247,6 +3252,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             streamAccumRef.current += delta;
+                            sawStreamDelta = true;
                             // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                             if (streamParseFrameRef.current) return;
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3294,6 +3300,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             streamAccumRef.current += delta;
+                            sawStreamDelta = true;
                             // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                             if (streamParseFrameRef.current) return;
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3313,7 +3320,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
                 if (!isCurrentGeneration()) return;
                 scheduleFollowUp(session.id, 0, result.stateValues);
                 handleCallTrigger(result.triggerCall);
@@ -3577,6 +3584,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const isCurrentGeneration = () => isGenerationRunActive(session.id, generationRunId);
         const generationGuard: GenerationRunGuard = { signal: generationRun.controller.signal, isActive: isCurrentGeneration };
         let shouldRunDeclineReply = false;
+        let sawStreamDelta = false;
         isGeneratingRef.current = true;
         setIsGenerating(true);
         setPendingGenerate(false);
@@ -3594,6 +3602,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         streamAccumRef.current += delta;
+                        sawStreamDelta = true;
                         // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                         if (streamParseFrameRef.current) return;
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3770,6 +3779,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         streamAccumRef.current += delta;
+                        sawStreamDelta = true;
                         // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                         if (streamParseFrameRef.current) return;
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3791,7 +3801,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
-                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
+                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
                         }
                     },
                     onToolNotice: (notice) => {
@@ -3815,7 +3825,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // bubbles. The native tool-call metadata then rides on a separate
                         // empty carrier message — mirroring the group-chat path above.
                         if (content.trim()) {
-                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) });
+                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
                         }
                         if (!isCurrentGeneration()) return;
                         const carrier = pushChatMessage({
