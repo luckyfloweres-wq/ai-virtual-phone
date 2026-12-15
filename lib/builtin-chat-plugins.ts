@@ -23,7 +23,7 @@ export type BuiltinChatPlugin = {
 };
 
 export const BUILTIN_CHAT_PLUGINS: BuiltinChatPlugin[] = [
-    { id: "spectator-tab", version: "1.5.0", file: "spectator-tab.js" },
+    { id: "spectator-tab", version: "1.6.0", file: "spectator-tab.js" },
     { id: "ios-unread-alert", version: "1.2.0", file: "ios-unread-alert.js" },
     { id: "checkphone-awareness", version: "2.1.2", file: "checkphone-awareness.js" },
     { id: "memory-jar", version: "1.5.0", file: "memory-jar.js" },
