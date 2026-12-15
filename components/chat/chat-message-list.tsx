@@ -275,10 +275,7 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
                             onClick={() => setListTab(tab)}
                         >
                             {tab === "spectator"
-                                ? (() => {
-                                    const n = sessions.filter(s => s.isGroup && s.isSpectator).length;
-                                    return n > 0 ? `围观 ${n}` : "围观";
-                                })()
+                                ? "Watching"
                                 : { all: "All", private: "Private", group: "Groups" }[tab]}
                         </button>
                     ))}
@@ -857,3 +854,4 @@ function SessionItem({ session, onSelect, isPinned }: { session: ChatSession, on
         </div>
     );
 }
+
