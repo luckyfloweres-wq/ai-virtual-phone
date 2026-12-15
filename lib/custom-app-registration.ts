@@ -177,14 +177,17 @@ function findBuiltInPreset(presets: PresetConfig[]): PresetConfig | null {
 function attachPromptEntriesToBuiltInPreset(app: InstalledCustomApp, prompts: Prompt[]): number {
   if (prompts.length === 0) return 0;
   const presets = loadPresets();
-  // 目标预设：优先「设置 → 绑定 → 全局默认 → 预设」里选中的那个（实际在用的预设），
-  // 未设置或指向已删除预设时退回内置预设；原先写死 findBuiltInPreset，
-  // 会让应用自带条目永远落在内置预设里，用户自建预设取不到，表现为“装了没反应”。
-  const preferredPresetId = loadBindingConfig().globalDefaults?.presetId;
-  const preferredPreset = preferredPresetId
-    ? presets.find(item => item.id === preferredPresetId) ?? null
-    : null;
-  const builtIn = preferredPreset ?? findBuiltInPreset(presets);
+  // 目标预设优先级（原先这里写死 findBuiltInPreset，导致条目永远落在内置预设里，
+  // 而用户实际使用的自建预设取不到，表现为“应用装了没反应”）：
+  //   ① 「设置 → 绑定 → 应用」里给这个应用单独绑的预设
+  //   ② 「设置 → 绑定 → 全局默认 → 预设」选中的预设
+  //   ③ 内置预设（兜底）
+  // 前两级指向已删除的预设时自动降级，不会写进不存在的预设。
+  const bindingConfig = loadBindingConfig();
+  const appPresetId = bindingConfig.appDefaults?.[`custom_app:${app.id}`]?.presetId;
+  const globalPresetId = bindingConfig.globalDefaults?.presetId;
+  const findPreset = (id?: string) => (id ? presets.find(item => item.id === id) ?? null : null);
+  const builtIn = findPreset(appPresetId) ?? findPreset(globalPresetId) ?? findBuiltInPreset(presets);
   if (!builtIn) return 0;
   const prefix = customAppPromptPrefix(app.id);
   const promptIds = new Set(prompts.map(prompt => prompt.identifier));
