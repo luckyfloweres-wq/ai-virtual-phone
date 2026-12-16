@@ -65,12 +65,110 @@ function getCardDisplayNumber(masked: string): string {
   return `•••• •••• •••• ${suffix}`;
 }
 
+type AssetParsedAmount = {
+  value: number | null;
+  currency: string;
+  suspect: boolean;
+};
+
+/** 内置汇率（1 单位外币 = N 人民币），不联网、不做实时更新 */
+const ASSET_FX: Record<string, number> = {
+  CNY: 1,
+  RMB: 1,
+  HKD: 0.92,
+  USD: 7.2,
+  EUR: 7.75,
+  GBP: 9.1,
+  JPY: 0.048,
+  KRW: 0.0053,
+  SGD: 5.3,
+  TWD: 0.22,
+  MOP: 0.9,
+  THB: 0.2,
+  AUD: 4.7,
+  CAD: 5.2,
+  CHF: 8,
+  RUB: 0.078,
+  AED: 1.96,
+};
+
+const ASSET_FX_NOTE = "1 HKD≈0.92 · 1 USD≈7.20";
+
+const ASSET_CURRENCY_RULES: Array<{ pattern: RegExp; currency: string }> = [
+  { pattern: /HK\$|HKD|港[币元]/iu, currency: "HKD" },
+  { pattern: /US\$|USD|美元|美金/iu, currency: "USD" },
+  { pattern: /S\$|SGD|新加坡元|新币/iu, currency: "SGD" },
+  { pattern: /MOP|澳门[币元]|葡币/iu, currency: "MOP" },
+  { pattern: /NT\$|TWD|新台[币元]/iu, currency: "TWD" },
+  { pattern: /A\$|AUD|澳[币元]/iu, currency: "AUD" },
+  { pattern: /C\$|CAD|加[币元]/iu, currency: "CAD" },
+  { pattern: /CHF|瑞[士郎]/iu, currency: "CHF" },
+  { pattern: /GBP|£|英镑/iu, currency: "GBP" },
+  { pattern: /EUR|€|欧元/iu, currency: "EUR" },
+  { pattern: /JPY|JP¥|円|日元|日币/iu, currency: "JPY" },
+  { pattern: /KRW|₩|韩元/iu, currency: "KRW" },
+  { pattern: /THB|฿|泰铢/iu, currency: "THB" },
+  { pattern: /RUB|₽|卢布/iu, currency: "RUB" },
+  { pattern: /AED|迪拉姆/iu, currency: "AED" },
+  { pattern: /RMB|CNY|人民币/iu, currency: "CNY" },
+  { pattern: /[¥￥]|元/iu, currency: "CNY" },
+  { pattern: /\$/u, currency: "USD" },
+];
+
+function toHalfWidthDigits(text: string): string {
+  return text
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/．/g, ".")
+    .replace(/，/g, ",")
+    .replace(/－/g, "-")
+    .replace(/（/g, "(")
+    .replace(/）/g, ")");
+}
+
+function detectAssetCurrency(raw: string): string {
+  for (const rule of ASSET_CURRENCY_RULES) {
+    if (rule.pattern.test(raw)) return rule.currency;
+  }
+  return "CNY";
+}
+
+/**
+ * 解析一条金额。失败时返回 value=null，绝不用 0 顶替——
+ * 0 会被算进总额，导致"全部带外币符号时总资产=0"。
+ */
+function parseAssetAmountDetailed(amount: string): AssetParsedAmount {
+  const raw = toHalfWidthDigits(String(amount ?? "")).trim();
+  if (!raw) return { value: null, currency: "CNY", suspect: true };
+  const currency = detectAssetCurrency(raw);
+
+  const cleaned = raw.replace(/[,\s]/g, "");
+  const dirty = /待|冻结|约|≈|--|—/u.test(raw);
+  const match = cleaned.match(/(\d+(?:\.\d+)?)(亿|万|千|[kKwW])?/);
+  if (!match) return { value: null, currency, suspect: true };
+
+  let value = Number.parseFloat(match[1]);
+  if (!Number.isFinite(value)) return { value: null, currency, suspect: true };
+
+  const unit = match[2] ?? "";
+  if (unit === "亿") value *= 1e8;
+  else if (unit === "万" || /[wW]/u.test(unit)) value *= 1e4;
+  else if (unit === "千" || /[kK]/u.test(unit)) value *= 1e3;
+
+  const negative = cleaned.startsWith("-") || /\(.+\)/u.test(raw) || raw.startsWith("-") || raw.includes("支出");
+  if (negative) value = -Math.abs(value);
+
+  return { value, currency, suspect: dirty };
+}
+
+/** 折算成人民币；拿不到数值返回 null（不参与求和） */
+function toCny(parsed: AssetParsedAmount): number | null {
+  if (parsed.value === null) return null;
+  const rate = ASSET_FX[parsed.currency] ?? 1;
+  return parsed.value * rate;
+}
+
 function parseAssetAmount(amount: string): number {
-  const normalized = amount.replace(/[,\s¥￥]/g, "");
-  if (!normalized) return 0;
-  const sign = normalized.startsWith("-") ? -1 : 1;
-  const numeric = Number.parseFloat(normalized.replace(/^[+-]/, ""));
-  return Number.isFinite(numeric) ? sign * numeric : 0;
+  return toCny(parseAssetAmountDetailed(amount)) ?? 0;
 }
 
 function formatAssetDelta(amount: number): string {
@@ -244,12 +342,35 @@ export function CheckPhoneAssetsPage({ character, onBack }: CheckPhoneAssetsPage
       return sum + parseAssetAmount(activity.amount);
     }, 0);
   }, [activities]);
-  const totalAssets = useMemo(
-    () => accounts.reduce((sum, account) => sum + parseAssetAmount(account.balance), 0),
-    [accounts],
-  );
+  const assetSummary = useMemo(() => {
+    let usable = 0;
+    let invest = 0;
+    let credit = 0;
+    let resolved = 0;
+    const unresolved: string[] = [];
+    const foreignCurrencies: string[] = [];
+    for (const account of accounts) {
+      const parsed = parseAssetAmountDetailed(account.balance);
+      const cny = toCny(parsed);
+      if (cny === null) {
+        unresolved.push(account.title || "未命名账户");
+        continue;
+      }
+      resolved += 1;
+      if (parsed.currency !== "CNY" && !foreignCurrencies.includes(parsed.currency)) {
+        foreignCurrencies.push(parsed.currency);
+      }
+      if (account.kind === "credit") credit += cny;
+      else if (account.kind === "investment") invest += cny;
+      else usable += cny;
+    }
+    return { usable, invest, credit, resolved, unresolved, foreignCurrencies };
+  }, [accounts]);
   const todayDeltaLabel = useMemo(() => formatAssetDelta(todayDelta), [todayDelta]);
-  const totalAssetsLabel = useMemo(() => formatAssetTotal(totalAssets), [totalAssets]);
+  const totalAssetsLabel = useMemo(
+    () => (assetSummary.resolved > 0 ? formatAssetTotal(assetSummary.usable) : "—"),
+    [assetSummary],
+  );
 
   const subtitle = selectedActivity
     ? selectedActivity.category
@@ -391,8 +512,33 @@ export function CheckPhoneAssetsPage({ character, onBack }: CheckPhoneAssetsPage
                 <h1>{payload?.headerTitle || "资产"}</h1>
                 <span>{subtitle}</span>
               </div>
-              <div className="cp-premium-hero-kicker">{payload.headline.totalLabel}</div>
+              <div className="cp-premium-hero-kicker">可用资金 · 流动 + 储蓄</div>
               <div className="cp-premium-hero-amount">{totalAssetsLabel}</div>
+              <div
+                style={{
+                  marginTop: 6,
+                  fontSize: 11,
+                  lineHeight: 1.6,
+                  opacity: 0.62,
+                  letterSpacing: 0.2,
+                }}
+              >
+                含投资 {formatAssetTotal(assetSummary.invest)}（不计入）
+                {" · "}信用额度 {formatAssetTotal(assetSummary.credit)}（不计入）
+              </div>
+              {assetSummary.foreignCurrencies.length > 0 && (
+                <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.5, opacity: 0.5 }}>
+                  已按 {ASSET_FX_NOTE} 折算
+                </div>
+              )}
+              {assetSummary.unresolved.length > 0 && (
+                <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.5, opacity: 0.5 }}>
+                  另有 {assetSummary.unresolved.length} 个账户未折算（{assetSummary.unresolved.join("、")}）
+                </div>
+              )}
+              {assetSummary.resolved === 0 && (
+                <div style={{ marginTop: 4, fontSize: 11, opacity: 0.6 }}>数据异常，点右上角刷新重试</div>
+              )}
               <div className="cp-premium-hero-delta">
                 <span>今日变化</span>
                 <b className={getActivityAmountClass(todayDeltaLabel)}>{todayDeltaLabel}</b>
@@ -475,6 +621,21 @@ export function CheckPhoneAssetsPage({ character, onBack }: CheckPhoneAssetsPage
                 <div className="cp-ledger-balance-wrap">
                   <div className="cp-ledger-balance-label">CURRENT BALANCE</div>
                   <div className="cp-ledger-balance">{activeAccount.balance}</div>
+                  {(() => {
+                    const parsed = parseAssetAmountDetailed(activeAccount.balance);
+                    const cny = toCny(parsed);
+                    if (cny === null) {
+                      return (
+                        <div style={{ fontSize: 11, opacity: 0.55, marginTop: 2 }}>此账户金额未能识别</div>
+                      );
+                    }
+                    if (parsed.currency === "CNY") return null;
+                    return (
+                      <div style={{ fontSize: 11, opacity: 0.55, marginTop: 2 }}>
+                        {parsed.currency} · ≈ {formatAssetTotal(cny)}
+                      </div>
+                    );
+                  })()}
                   <div className="cp-ledger-meta">
                     — {activeAccount.accentLabel} —
                   </div>
