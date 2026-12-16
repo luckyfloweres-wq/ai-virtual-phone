@@ -44,3 +44,15 @@
   --font-size-lg: 17px;  --font-size-xl: 20px;
   --font-size-2xl: 24px; --font-size-3xl: 30px;
 }
+
+/* Netlify 右下角 "Powered by Netlify" 徽章：
+   官方开关已改为付费功能，这里用样式隐藏（不影响其它功能） */
+#nl-badge-frame,
+iframe[title="Powered by Netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
