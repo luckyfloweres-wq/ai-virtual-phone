@@ -19,6 +19,8 @@ import { StickerManager } from "./sticker-manager";
 import { ChatPluginManager } from "./chat-plugin-manager";
 import { ChatPluginPageBoundary } from "./chat-plugin-page-boundary";
 import { WalletPanel } from "./wallet-panel";
+import { CopilotPanel } from "./copilot-panel";
+import { holdingsValue, loadFinanceState, valuationTotal } from "@/lib/finance-storage";
 import { loadMomentsConfig, saveMomentsConfig, DEFAULT_MOMENTS_CONFIG, type MomentsInteractionConfig, getAllPosts } from "@/lib/moments-storage";
 import { loadChatContacts } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
@@ -156,6 +158,7 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     const [showCSSEditor, setShowCSSEditor] = useState(false);
     const [showMomentsSettings, setShowMomentsSettings] = useState(false);
     const [showWalletPanel, setShowWalletPanel] = useState(false);
+    const [showCopilotPanel, setShowCopilotPanel] = useState(false);
     const [identity, setIdentity] = useState<UserIdentity | null>(null);
     const [notifEnabled, setNotifEnabled] = useState(false);
     const [notifHint, setNotifHint] = useState<string | null>(null);
@@ -279,6 +282,9 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     if (showWalletPanel) {
         return <WalletPanel onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowWalletPanel(false); }} />;
     }
+    if (showCopilotPanel) {
+        return <CopilotPanel onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowCopilotPanel(false); }} />;
+    }
 
     return (
         <>
@@ -382,6 +388,38 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                         </div>
                     </button>
 
+                    {(() => {
+                        const finance = loadFinanceState();
+                        const totalAssets = getWalletBalance(loadWalletState()) + holdingsValue(finance) + valuationTotal(finance);
+                        const companyCount = finance.companies.length;
+                        return (
+                            <button
+                                type="button"
+                                className="mx-4 mb-4 rounded-2xl overflow-hidden text-left relative p-5 flex flex-col gap-4"
+                                onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowCopilotPanel(true); }}
+                                style={{ background: "linear-gradient(150deg,#141a26,#0d1017 70%)", border: "1px solid rgba(232,195,122,.22)", color: "#e9eef7", boxShadow: "0 12px 30px rgba(0,0,0,.28)" }}
+                            >
+                                <div className="flex items-start justify-between gap-4">
+                                    <div>
+                                        <div className="ts-11 font-semibold tracking-[0.18em] uppercase" style={{ color: "rgba(232,195,122,.85)" }}>Copilot</div>
+                                        <div className="ts-24 font-semibold mt-2" style={{ fontFamily: "Georgia, serif", fontVariantNumeric: "tabular-nums" }}>
+                                            ¥{Math.round(totalAssets).toLocaleString("zh-CN")}
+                                        </div>
+                                    </div>
+                                    <span className="ts-11 font-semibold shrink-0 px-2 py-1 rounded-full" style={{ color: "#e6cf9b", background: "rgba(232,195,122,.14)", border: "1px solid rgba(232,195,122,.28)" }}>
+                                        {companyCount} 家产业
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-3">
+                                    <span className="ts-11" style={{ color: "rgba(233,238,247,.6)" }}>工资 · 股票 · 产业分红</span>
+                                    <span className="h-7 px-3 rounded-full ts-11 font-semibold flex items-center gap-1" style={{ background: "rgba(232,195,122,.16)", color: "#f3dca6" }}>
+                                        进入
+                                        <ChevronRight size={13} />
+                                    </span>
+                                </div>
+                            </button>
+                        );
+                    })()}
                     {/* Quick Features Row */}
                     <div className="mx-4 mb-4 bg-[var(--c-card)] rounded-2xl flex items-center justify-between p-4 px-6"
                          style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
