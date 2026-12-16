@@ -67,6 +67,7 @@ import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 import { creditWalletBalance, payWithWalletBalance } from "@/lib/wallet-storage";
 import { loadDeliveredShoppingGifts, type ShoppingGiftCandidate } from "@/lib/shopping-gift-utils";
 import { settleShoppingPaymentRequest } from "@/lib/shopping-payment-request";
+import { characterCheckoutUserCart, refundUserPaidCharacterOrder } from "@/lib/cart-exchange";
 import type { RegexConfig } from "@/lib/settings-types";
 import { MacroEngine } from "@/lib/macro-engine";
 import {
@@ -2252,6 +2253,70 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setMessages(prev => [...prev, sysMsg]);
     };
 
+    // ── 他替我结账 / 他退还代付 ──
+    const pushShoppingGlassCard = (input: {
+        title: string;
+        subtitle: string;
+        body: string;
+        summary: string;
+        historyText: string;
+        height?: number;
+    }) => {
+        const card = pushChatMessage({
+            sessionId: session.id,
+            role: "assistant",
+            content: "",
+            mediaType: "app_card",
+            mediaData: {
+                appName: "Shopping",
+                appCardTitle: input.title,
+                appCardBody: input.body,
+                appCardSummary: input.summary,
+                appHistoryText: input.historyText,
+                appHistoryRole: "assistant",
+                appCardLayout: {
+                    appLabel: "Shopping",
+                    title: input.title,
+                    subtitle: input.subtitle,
+                    body: input.body,
+                    height: input.height ?? 240,
+                    glass: true,
+                    openDisabled: true,
+                },
+            } as ChatMessage["mediaData"],
+        });
+        setMessages(prev => [...prev, card]);
+    };
+
+    const handleCharacterCartCheckout = async (charN: string) => {
+        const result = await characterCheckoutUserCart({ characterId: session.contactId, characterName: charN });
+        if (!result.ok) return;
+        const lines = result.pickedItems
+            .map((item) => `${item.title}  ${item.priceLabel}`)
+            .join("\n");
+        pushShoppingGlassCard({
+            title: "替你结了",
+            subtitle: `${result.pickedItems.length} 件 · ${result.totalLabel}`,
+            body: lines,
+            summary: `${result.pickedItems.length} 件 · ${result.totalLabel}`,
+            historyText: `[替我结账:${result.totalLabel}]`,
+            height: Math.min(340, 150 + result.pickedItems.length * 26),
+        });
+    };
+
+    const handleCharacterPaymentRefund = async () => {
+        const result = await refundUserPaidCharacterOrder(session.contactId);
+        if (!result.ok) return;
+        pushShoppingGlassCard({
+            title: "钱退给你了",
+            subtitle: `退款 ¥${result.amount}`,
+            body: [result.summary, "已经退回你的账户"].filter(Boolean).join("\n"),
+            summary: `退款 ¥${result.amount}`,
+            historyText: `[退还代付:${result.amount}]`,
+            height: 190,
+        });
+    };
+
     // ── 群聊红包/转账动作处理 ──
     // 获取消息发送人显示名（user→用户名，assistant→角色名）
     const getMsgSender = (m: ChatMessage) =>
@@ -2904,6 +2969,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             throwIfGenerationStopped(options);
             if (p.mediaType === "voice_call") { triggerCall = "voice"; continue; }
             if (p.mediaType === "video_call") { triggerCall = "video"; continue; }
+            if (p.mediaType === "cart_checkout") {
+                throwIfGenerationStopped(options);
+                void handleCharacterCartCheckout(charN);
+                continue;
+            }
+            if (p.mediaType === "payment_refund") {
+                throwIfGenerationStopped(options);
+                void handleCharacterPaymentRefund();
+                continue;
+            }
             if (p.mediaType === "accept_red_packet" || p.mediaType === "decline_red_packet"
                 || p.mediaType === "accept_transfer" || p.mediaType === "decline_transfer"
                 || p.mediaType === "accept_payment_request" || p.mediaType === "decline_payment_request") {
