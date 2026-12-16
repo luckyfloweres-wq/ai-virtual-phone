@@ -29,6 +29,7 @@ import { StoryApp } from "@/components/story/story-app";
 import { VnApp } from "@/components/vn/vn-app";
 import ReadingApp from "@/components/reading/reading-app";
 import MapApp from "@/components/map/map-app";
+import RealMapApp from "@/components/map-real/real-map-app";
 import { DwellingApp } from "@/components/dwelling/dwelling-app";
 import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
@@ -4073,6 +4074,10 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
     if (activeApp === "mapmode") {
       return <MapApp onClose={() => setActiveApp(null)} />;
+    }
+
+    if (activeApp === "realmap") {
+      return <RealMapApp onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "dwelling") {

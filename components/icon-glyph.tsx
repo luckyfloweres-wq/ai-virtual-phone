@@ -64,6 +64,7 @@ const MDI_PATHS: Record<IconId, string> = {
   interview_magazine: mdiMicrophone,
   vnmode: mdiScriptTextOutline,
   mapmode: mdiMapMarker,
+  realmap: mdiEarth,
   worldbuilder: mdiEarth,
   qa: mdiHammerWrench,
   mixology: mdiGlassCocktail,

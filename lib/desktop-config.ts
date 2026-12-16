@@ -17,6 +17,7 @@ export type IconId =
   | "interview_magazine"
   | "vnmode"
   | "mapmode"
+  | "realmap"
   | "vnplay"
   | "vnchapters"
   | "moments"
@@ -65,7 +66,8 @@ export const PAGE_2_DEFAULT: IconId[] = [
   "dwelling",
   "story",
   "vnmode",
-  "mapmode"
+  "mapmode",
+  "realmap"
 ];
 
 // 第三页默认图标：右半边 2×2 排布（左半边留给日历组件），位置见 createDefaultDesktopIconLayout
@@ -100,6 +102,7 @@ export const ICONS: Record<IconId, IconMeta> = {
   interview_magazine: { id: "interview_magazine", label: "在场", tone: "var(--c-icon-lilac)", placeholder: false },
   vnmode: { id: "vnmode", label: "漫卷", tone: "var(--c-icon-rose)", placeholder: false },
   mapmode: { id: "mapmode", label: "冒险", tone: "var(--c-icon-amber)", placeholder: false },
+  realmap: { id: "realmap", label: "实地", tone: "var(--c-icon-teal)", placeholder: false },
   vnplay: { id: "vnplay", label: "漫卷播放", tone: "var(--c-icon-rose)", placeholder: true },
   vnchapters: { id: "vnchapters", label: "章节", tone: "var(--c-icon-rose)", placeholder: true },
   moments: { id: "moments", label: "\u670B\u53CB\u5708", tone: "var(--c-icon-lilac)", placeholder: false },
