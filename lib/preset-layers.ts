@@ -88,7 +88,9 @@ export function mergePresetLayers(base: PresetConfig, overlay: PresetConfig): Pr
     for (const overlayPrompt of overlay.prompts ?? []) {
         const identifier = overlayPrompt.identifier;
         if (!identifier) continue;
-        if (overlayPrompt.marker || PROTECTED_PRESET_IDENTIFIERS.has(identifier)) continue;
+        // 保护只在「系统层真的有这一条」时生效：底座没占用的 id（如酒馆预设的 main/nsfw）允许作为新条目追加
+        if (overlayPrompt.marker) continue;
+        if (PROTECTED_PRESET_IDENTIFIERS.has(identifier) && baseById.has(identifier)) continue;
         const origin = baseById.get(identifier);
         if (origin) {
             replacements.set(identifier, {
@@ -147,7 +149,8 @@ export function describePresetMerge(base: PresetConfig | null | undefined, overl
     const baseIds = new Set((base.prompts ?? []).map(prompt => prompt.identifier));
     for (const prompt of overlay.prompts ?? []) {
         if (!prompt.identifier) continue;
-        if (prompt.marker || PROTECTED_PRESET_IDENTIFIERS.has(prompt.identifier)) report.ignored.push(prompt.identifier);
+        if (prompt.marker) report.ignored.push(prompt.identifier);
+        else if (PROTECTED_PRESET_IDENTIFIERS.has(prompt.identifier) && baseIds.has(prompt.identifier)) report.ignored.push(prompt.identifier);
         else if (baseIds.has(prompt.identifier)) report.overridden.push(prompt.identifier);
         else report.appended.push(prompt.identifier);
     }
