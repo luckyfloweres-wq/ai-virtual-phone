@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { upsertCalendarScheduleItem } from "@/lib/calendar-storage";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-import { buildBridgePayloadAsync, saveManualPin } from "@/lib/map-real/storage";
+import { buildBridgePayloadAsync, saveBookMount, saveManualPin } from "@/lib/map-real/storage";
 
 /**
  * 「实地」= 验收过的 v13 地图页（public/realmap/index.html）装进 iframe。
@@ -17,9 +17,19 @@ type BridgeIn =
   | { type: "realmap-close" }
   | { type: "realmap-chat"; charId: string; name: string }
   | { type: "realmap-pin"; pin: { charId: string; lat: number | null; lng?: number; addr?: string } }
+  | { type: "realmap-mount"; name: string; on: boolean }
   | {
       type: "realmap-add-event";
-      event: { charId: string; day: string; from: string; to: string; place: string; title: string };
+      event: {
+        charId: string;
+        day: string;
+        from: string;
+        to: string;
+        place: string;
+        title: string;
+        companions?: string[];
+        pin?: { lat: number; lng: number; addr?: string };
+      };
     };
 
 export default function RealMapApp({ onClose }: { onClose: () => void }) {
@@ -50,6 +60,11 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
         onClose();
         return;
       }
+      if (data.type === "realmap-mount") {
+        // 地图 App 自己的世界书挂载表，只影响地图
+        saveBookMount(data.name, data.on);
+        return;
+      }
       if (data.type === "realmap-pin") {
         const p = data.pin;
         if (!p || !p.charId) return;
@@ -64,14 +79,24 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
       if (data.type === "realmap-add-event") {
         const e = data.event;
         try {
-          upsertCalendarScheduleItem("character", e.charId, getWeekStartIso(new Date(`${e.day}T12:00:00`)), {
-            date: e.day,
-            startTime: e.from,
-            endTime: e.to,
-            location: e.place,
-            title: e.title,
-            source: "manual",
-          });
+          const weekStartIso = getWeekStartIso(new Date(`${e.day}T12:00:00`));
+          const people = [e.charId, ...(e.companions ?? [])].filter(Boolean);
+          for (const charId of people) {
+            upsertCalendarScheduleItem("character", charId, weekStartIso, {
+              date: e.day,
+              startTime: e.from,
+              endTime: e.to,
+              location: e.place,
+              title: e.title,
+              source: "manual",
+            });
+          }
+          // 同行人一起落到这个地点（可在地图上撤销钉点）
+          if (e.pin && typeof e.pin.lat === "number" && typeof e.pin.lng === "number") {
+            for (const charId of people) {
+              saveManualPin(charId, { lat: e.pin.lat, lng: e.pin.lng, addr: e.pin.addr || e.place });
+            }
+          }
           // 日历变了，把新数据回推一次，钉子按真日历重算
           pushData();
         } catch {

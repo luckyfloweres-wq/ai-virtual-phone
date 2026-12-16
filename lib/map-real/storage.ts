@@ -329,7 +329,8 @@ export async function buildBridgePayloadAsync(): Promise<BridgePayload> {
   const manual: BridgePayload["manual"] = Object.entries(pins)
     .filter(([, pin]) => pin && typeof pin.lat === "number" && typeof pin.lng === "number")
     .map(([charId, pin]) => [charId, pin.lat, pin.lng, pin.addr ?? ""] as [string, number, number, string]);
-  const memoryMap = extractMemoryPlaces(core.chars.map(c => c.id));
+  const knownPlaces = Array.from(new Set([...core.events.map(e => e[4]), ...core.chars.map(c => c.home)]));
+  const memoryMap = extractMemoryPlaces(core.chars.map(c => c.id), knownPlaces);
   const memory: BridgePayload["memory"] = Object.values(memoryMap).map(m => [
     m.charId,
     m.place,
@@ -348,18 +349,49 @@ export async function loadWorldBookState(): Promise<{ books: string[]; mount: Re
   } catch {
     // 读取失败就继续，最多是书单空着
   }
+  let names: string[] = [];
   try {
-    const names = loadWorldBooks()
+    names = loadWorldBooks()
       .map(book => book.name)
       .filter(Boolean);
-    if (names.length) {
-      return { books: names, mount: Object.fromEntries(names.map(name => [name, true])) };
-    }
   } catch {
-    // 落到旧键兜底
+    names = [];
   }
-  const fallback = loadMountedBooks();
-  return { books: fallback, mount: Object.fromEntries(fallback.map(name => [name, true])) };
+  if (!names.length) names = loadMountedBooks();
+  /*
+   * 地图这个 App 里世界书自成一套：不看全局默认、不看角色绑定，
+   * 只看「在地图里勾了哪几本」。没勾过就默认全勾（书库里有什么读什么）。
+   */
+  const saved = loadBookMountChoice();
+  const mount: Record<string, boolean> = {};
+  for (const name of names) mount[name] = saved ? saved[name] !== false : true;
+  return { books: names, mount };
+}
+
+const BOOK_MOUNT_KEY = "ai_phone_map_book_mount_v1";
+
+function loadBookMountChoice(): Record<string, boolean> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = kvGet(BOOK_MOUNT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 地图里勾/取消一本世界书，只影响地图 App 自己 */
+export function saveBookMount(name: string, on: boolean): void {
+  if (typeof window === "undefined" || !name) return;
+  try {
+    const store = loadBookMountChoice() ?? {};
+    store[name] = !!on;
+    kvSet(BOOK_MOUNT_KEY, JSON.stringify(store));
+  } catch {
+    // 存不下就算了，本轮页面自己已经切过去了
+  }
 }
 
 export function loadMountedBooks(): string[] {
