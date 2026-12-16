@@ -393,6 +393,38 @@ export function markBridgeRuleRun(ruleId: string): void {
   kvSet(BRIDGE_RULE_RUNS_KEY, JSON.stringify(runs));
 }
 
+/* ---------- 延迟执行队列 ---------- */
+
+const BRIDGE_DELAY_KEY = "ai_phone_reality_bridge_delay_v1";
+registerKvMigration(BRIDGE_DELAY_KEY);
+
+export type BridgeDelayedRun = {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  /** 原样保存触发它的那条信号，到点时按同样的上下文执行 */
+  item: BridgeItem;
+  /** 已经加工好的文本（到点不再重新调模型） */
+  text: string;
+  dueAt: number;
+};
+
+export function loadBridgeDelayedRuns(): BridgeDelayedRun[] {
+  try {
+    const raw = kvGet(BRIDGE_DELAY_KEY);
+    const parsed = raw ? JSON.parse(raw) as unknown : [];
+    return Array.isArray(parsed) ? parsed as BridgeDelayedRun[] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBridgeDelayedRuns(runs: BridgeDelayedRun[]): void {
+  // 最多排 50 条，且过期两天以上的直接丢弃（页面长期不回来的情况）
+  const cutoff = Date.now() - 2 * 24 * 60 * 60_000;
+  kvSet(BRIDGE_DELAY_KEY, JSON.stringify(runs.filter(run => run.dueAt > cutoff).slice(-50)));
+}
+
 /* ---------- 本地流水 ---------- */
 
 export function loadBridgeFeed(): BridgeFeedEntry[] {

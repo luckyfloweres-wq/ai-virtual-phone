@@ -33,12 +33,17 @@ import {
   appendBridgeOutbox,
   bridgeConnection,
   getBridgeRuleLastRunAt,
+  loadBridgeDelayedRuns,
   loadBridgeRules,
   loadBridgeSettings,
   loadBridgeShortcutActions,
   markBridgeRuleRun,
   mergeBridgeRuleRuns,
+  saveBridgeDelayedRuns,
+  type BridgeDelayedRun,
 } from "./storage";
+import { hasNativeBridge, runNativeAction } from "./native";
+import { executeToolCalls } from "../tool-executor";
 
 const BRIDGE_SOURCE = { id: "reality_bridge", name: "现实桥" };
 
@@ -71,12 +76,21 @@ async function processText(rule: BridgeRule, item: BridgeItem): Promise<string> 
     const config = resolveAuxiliaryApiConfig("memorySummaryApiConfigId") ?? loadApiConfigs()[0];
     if (config) {
       const prompt = fillTemplate(rule.process.prompt, item);
-      const result = await simpleLLMCall(config, [
-        { role: "system", content: "你是「现实桥」的数据加工器。按用户指令处理数据，只输出处理结果本身，不要解释。" },
-        { role: "user", content: prompt + "\n\n数据内容：" + item.payload },
-      ], { temperature: 0.5 });
-      const text = (result.content ?? "").trim();
-      if (text) return text.slice(0, 4000);
+      try {
+        const result = await simpleLLMCall(config, [
+          { role: "system", content: "你是「现实桥」的数据加工器。按用户指令处理数据，只输出处理结果本身，不要解释。" },
+          { role: "user", content: prompt + "\n\n数据内容：" + item.payload },
+        ], { temperature: 0.5 });
+        const text = (result.content ?? "").trim();
+        if (text) return text.slice(0, 4000);
+      } catch (err) {
+        console.warn("[现实桥] 加工失败，改用离线回复库", err);
+      }
+    }
+    /* 模型不可用（断网/没配 API）时，用预先写好的离线回复顶上，别让这条信号白收 */
+    const offline = (rule.offlineReplies ?? []).map(line => line.trim()).filter(Boolean);
+    if (offline.length > 0) {
+      return offline[Math.floor(Math.random() * offline.length)].slice(0, 1000);
     }
   }
   return item.payload;
@@ -252,7 +266,52 @@ async function runActions(rule: BridgeRule, item: BridgeItem, text: string): Pro
     broadcastBridgeItemToApps(item, text);
     done.push(BROADCAST_ACTION_NOTE);
   }
+  /* 真机动作：只在安卓壳里有效；浏览器里如实记一笔，不假装成功 */
+  if (actions.deviceAction?.action) {
+    const target = actions.deviceAction.action;
+    const args: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(actions.deviceAction.args ?? {})) {
+      args[key] = typeof value === "string" ? fillTemplate(value, item) : value;
+    }
+    if (!hasNativeBridge()) {
+      done.push(`设备动作「${target}」需要安卓壳（当前不在壳里）`);
+    } else {
+      const result = runNativeAction(target, args);
+      done.push(`设备动作「${target}」：${result.detail}`);
+    }
+  }
+  /* 工具动作：内置能力/工具箱/MCP/自定义 APP 工具，和角色自己调用走同一条执行链 */
+  if (actions.tool?.name) {
+    const toolArgs: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(actions.tool.args ?? {})) {
+      toolArgs[key] = typeof value === "string" ? fillTemplate(value, item) : value;
+    }
+    try {
+      const results = await executeToolCalls([{ name: actions.tool.name, args: toolArgs }], {
+        appId: BRIDGE_SOURCE.id,
+        characterId: actions.tool.characterId || actions.chat?.characterId,
+        sourceEngine: "custom_app",
+      });
+      const first = results[0];
+      done.push(first?.success
+        ? `工具「${actions.tool.name}」已执行`
+        : `工具「${actions.tool.name}」失败：${(first?.error || "没有返回").slice(0, 80)}`);
+    } catch (err) {
+      done.push(`工具「${actions.tool.name}」异常：${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`);
+    }
+  }
   return done;
+}
+
+/** 延迟到点后真正执行：只在延迟队列里存了 ruleId + 加工好的文本，规则删了就不跑。 */
+export async function runDeferredRule(run: BridgeDelayedRun): Promise<string[]> {
+  const rule = loadBridgeRules().find(entry => entry.id === run.ruleId);
+  if (!rule || !rule.enabled) return ["规则已删除或停用"];
+  try {
+    return await runActions(rule, run.item, run.text);
+  } catch (err) {
+    return [`执行失败：${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`];
+  }
 }
 
 /** 服务端处理过的桥事件·回端补账：写桥消息、补执行非聊天动作、记流水、回灌冷却。
@@ -362,8 +421,19 @@ export async function applyServerBridgeEntry(meta: {
 
 /** 处理一条收件箱数据：匹配规则 → 加工 → 执行动作 → 记录流水。 */
 export async function processBridgeItem(item: BridgeItem): Promise<BridgeFeedEntry> {
-  const rules = loadBridgeRules().filter(rule =>
-    rule.enabled && (rule.matchType === "*" || rule.matchType === item.type));
+  const rules = loadBridgeRules().filter(rule => {
+    if (!rule.enabled) return false;
+    /* 原生定时规则到点：只跑点名的那一条，不再看匹配类型（它本来就没有外来信号） */
+    if (item.ruleId) return rule.id === item.ruleId;
+    if (!(rule.matchType === "*" || rule.matchType === item.type)) return false;
+    /* 关键词过滤：同一种信号（例如「长时间使用」）里只挑你想理的那几条 */
+    const filter = (rule.payloadFilter || "").trim();
+    if (!filter) return true;
+    const words = filter.split(/[|,，、\s]+/).filter(Boolean);
+    if (words.length === 0) return true;
+    const haystack = item.payload.toLowerCase();
+    return words.some(word => haystack.includes(word.toLowerCase()));
+  });
   const entry: BridgeFeedEntry = {
     id: item.id,
     type: item.type,
@@ -383,6 +453,22 @@ export async function processBridgeItem(item: BridgeItem): Promise<BridgeFeedEnt
       markBridgeRuleRun(rule.id);
       const text = await processText(rule, item);
       if (text !== item.payload) entry.processed = text.slice(0, 2000);
+      /* 延迟执行：先排队，到点再由调度器真正跑动作（页面关着就先挂着，回来补跑） */
+      const delayMinutes = Math.max(0, Number(rule.delayMinutes) || 0);
+      if (delayMinutes > 0) {
+        const runs = loadBridgeDelayedRuns();
+        runs.push({
+          id: `delay_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          item,
+          text,
+          dueAt: Date.now() + delayMinutes * 60_000,
+        });
+        saveBridgeDelayedRuns(runs);
+        entry.actions.push(`「${rule.name}」已排队，${delayMinutes} 分钟后执行`);
+        continue;
+      }
       entry.actions.push(...await runActions(rule, item, text));
     } catch (err) {
       entry.error = err instanceof Error ? err.message : String(err);

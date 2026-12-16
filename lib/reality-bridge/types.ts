@@ -7,6 +7,8 @@ export type BridgeItem = {
   /** 原始数据（文本或任意 JSON 序列化后的字符串） */
   payload: string;
   createdAt: string;
+  /** 原生定时规则触发时带上的规则 id：只跑这一条，不再按 type 匹配 */
+  ruleId?: string;
 };
 
 export type BridgeProcessMode = "raw" | "template" | "ai";
@@ -39,6 +41,13 @@ export type BridgeRuleActions = {
   outbox?: { type: string };
   /** 广播 bridge.data 事件给已订阅的自定义 APP */
   broadcast?: boolean;
+  /** 让这台真机真的做一件事：手电、音量、亮度、勿扰、开应用、震动、通知、媒体键。
+   *  与「快捷动作」的区别是这条不经云端、也不要 iPhone 参与，只在安卓壳里执行；
+   *  args 里的字符串支持 {payload}/{type} 占位。不在壳里时如实记成「需要安卓壳」。 */
+  deviceAction?: { action: string; args?: Record<string, unknown> };
+  /** 调一个已注册的工具（内置能力 / 工具箱 / MCP / 自定义 APP 工具），
+   *  args 里字符串支持 {payload}/{type} 占位；characterId 决定「写入记忆」这类工具以谁的身份执行 */
+  tool?: { name: string; args?: Record<string, unknown>; characterId?: string };
 };
 
 export type BridgeRule = {
@@ -46,6 +55,8 @@ export type BridgeRule = {
   name: string;
   /** 匹配的数据类型；"*" 匹配全部 */
   matchType: string;
+  /** 只有信号正文里出现这些词才触发（| 或 , 分隔，命中任一即可；空 = 不限） */
+  payloadFilter?: string;
   enabled: boolean;
   process: {
     mode: BridgeProcessMode;
@@ -54,9 +65,23 @@ export type BridgeRule = {
     /** ai 模式：加工提示词，{payload} / {type} 占位 */
     prompt?: string;
   };
+  /** 离线回复库：一行一条，断网/模型不可用时随机挑一条顶上 */
+  offlineReplies?: string[];
   actions: BridgeRuleActions;
   /** 触发间隔（分钟）：间隔内再次收到同信号只存档不执行；0/缺省 = 每次都触发 */
   cooldownMinutes?: number;
+  /** 延迟执行（分钟）：信号先存档，过这么多分钟再真正执行；0/缺省 = 立刻执行 */
+  delayMinutes?: number;
+  /** 定时触发：不需要任何外来信号，到点自己执行（安卓壳里由系统闹钟负责，页面关掉也能响） */
+  schedule?: {
+    kind: "daily" | "weekly" | "interval";
+    /** daily/weekly 用：HH:MM */
+    time?: string;
+    /** weekly 用：0=周日 … 6=周六 */
+    weekday?: number;
+    /** interval 用：每隔多少分钟 */
+    minutes?: number;
+  };
   createdAt: string;
 };
 
