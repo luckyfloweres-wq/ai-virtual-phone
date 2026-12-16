@@ -11,7 +11,8 @@ import { isKnownStickerLabel } from "@/lib/sticker-data";
 import { translateReasoningText } from "@/lib/reasoning-translate";
 import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBlock, isStandaloneHtmlPreviewContent, normalizeTextBubbleContent } from "./message-bubble";
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
-import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
+import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, SystemInstructionModal } from "./rich-input-modals";
+import RealMapApp from "@/components/map-real/real-map-app";
 import { EmojiPanel, StickerPanel } from "./emoji-panel";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
@@ -6477,10 +6478,20 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 />
             )}
             {richModal === "location" && (
-                <LocationInputModal
-                    onSend={(loc) => { setRichModal(null); sendRichMessage("location", { label: loc }); }}
-                    onClose={() => setRichModal(null)}
-                />
+                <div style={{ position: "fixed", inset: 0, zIndex: 9998, background: "#06070a" }}>
+                    <RealMapApp
+                        mode="pick"
+                        onClose={() => setRichModal(null)}
+                        onPick={(place) => {
+                            sendRichMessage("location", {
+                                label: place.name,
+                                addr: place.addr,
+                                lat: place.lat,
+                                lng: place.lng,
+                            });
+                        }}
+                    />
+                </div>
             )}
             {richModal === "system_instruction" && (
                 <SystemInstructionModal

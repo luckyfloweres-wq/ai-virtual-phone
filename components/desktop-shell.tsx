@@ -30,10 +30,13 @@ import { VnApp } from "@/components/vn/vn-app";
 import ReadingApp from "@/components/reading/reading-app";
 import MapApp from "@/components/map/map-app";
 import RealMapApp from "@/components/map-real/real-map-app";
+import { OPEN_MAP_EVENT, type OpenMapDetail } from "@/lib/map-real/static-tile";
+import type { MapFocus } from "@/components/map-real/real-map-app";
 import { DwellingApp } from "@/components/dwelling/dwelling-app";
 import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
 import { useMusicControlsOptional } from "@/lib/music-context";
+import { useDeviceBattery } from "@/lib/use-device-battery";
 import { PhoneResourcesApp, type ResourceSubPage } from "@/components/phone-resources-app";
 import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
 import { ShoppingApp } from "@/components/shopping/shopping-app";
@@ -601,6 +604,37 @@ function sanitizeDesktopFolders(
   return { folders: nextFolders, layout: trimEmptyTrailingPages(nextLayout, widgets), changed: true };
 }
 
+function StatusBattery() {
+  const battery = useDeviceBattery();
+  const level = battery.level;
+  const fill = Math.max(0.06, Math.min(1, level)) * 18; /* 2 → 20，内框 18 宽 */
+  const low = level <= 0.2 && !battery.charging;
+  return (
+    <svg
+      viewBox="0 0 26 12"
+      className="status-battery"
+      fill="currentColor"
+      data-charging={battery.charging ? "on" : "off"}
+      role="img"
+      aria-label={`电量 ${Math.round(level * 100)}%${battery.charging ? "，充电中" : ""}`}
+    >
+      <rect x="0.5" y="0.5" width="22" height="11" rx="2.6" fill="none" stroke="currentColor" strokeOpacity="0.42" strokeWidth="1" />
+      <rect x="22.7" y="4" width="1.8" height="4" rx="0.7" opacity="0.42" />
+      <rect
+        x="2"
+        y="2"
+        width={fill}
+        height="8"
+        rx="1.5"
+        fill={low ? "#ff3b30" : "currentColor"}
+      />
+      {battery.charging ? (
+        <path d="M12.4 3.1 8.6 7.3h2.3l-.9 2.6 4-4.4h-2.4l.8-2.4z" fill="#141414" fillOpacity="0.72" />
+      ) : null}
+    </svg>
+  );
+}
+
 function StatusClock() {
   const [label, setLabel] = useState("--:--");
 
@@ -1061,6 +1095,18 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [glassPaintPass, setGlassPaintPass] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
+  // 从聊天里的位置卡点进来 → 实地要定位到这个点
+  const [mapFocus, setMapFocus] = useState<MapFocus | null>(null);
+  useEffect(() => {
+    const onOpenMap = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenMapDetail>).detail;
+      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
+      setMapFocus(detail);
+      setActiveApp("realmap");
+    };
+    window.addEventListener(OPEN_MAP_EVENT, onOpenMap);
+    return () => window.removeEventListener(OPEN_MAP_EVENT, onOpenMap);
+  }, []);
   const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
   // 自定义 APP 桌面图标样式偏好（global = 忽略上传图标走全局效果）
   const [customAppIconStyles, setCustomAppIconStyles] = useState<Record<string, CustomAppIconStyle>>({});
@@ -4077,7 +4123,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
 
     if (activeApp === "realmap") {
-      return <RealMapApp onClose={() => setActiveApp(null)} />;
+      return (
+        <RealMapApp
+          focus={mapFocus}
+          onClose={() => {
+            setMapFocus(null);
+            setActiveApp(null);
+          }}
+        />
+      );
     }
 
     if (activeApp === "dwelling") {
@@ -4183,11 +4237,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                     <path d="M131.9,27.8c5.4,0.1,9.8,2,13.6,5.5c1.1,1,1.2,2,0.1,3c-0.9,0.9-1.9,1.8-2.7,2.8c-1.1,1.4-2.1,1.3-3.4,0.2c-3.6-3-7.7-3.7-12.1-1.9c-1.3,0.5-2.4,1.3-3.4,2.2c-0.9,0.8-1.8,0.9-2.6-0.1c-1.1-1.1-2.1-2.2-3.2-3.3c-0.9-1-0.8-1.8,0.1-2.8C122.2,29.8,126.8,27.9,131.9,27.8z" />
                     <path d="M132,41.6c1.8,0,3.5,0.5,5,1.6c0.9,0.6,1.1,1.3,0.2,2.2c-1.5,1.5-2.9,2.9-4.4,4.4c-0.7,0.7-1.2,0.6-1.8,0c-1.5-1.6-2.9-3.1-4.4-4.6c-0.7-0.8-0.5-1.3,0.2-1.9C128.4,42.1,130.1,41.5,132,41.6z" />
                   </svg>
-                  <svg viewBox="0 0 26 12" className="status-battery" fill="currentColor">
-                    <rect x="0.5" y="0.5" width="22" height="11" rx="2.6" fill="none" stroke="currentColor" strokeOpacity="0.42" strokeWidth="1" />
-                    <rect x="22.7" y="4" width="1.8" height="4" rx="0.7" opacity="0.42" />
-                    <rect x="2" y="2" width="14" height="8" rx="1.5" />
-                  </svg>
+                  <StatusBattery />
                 </div>
               </header>
 

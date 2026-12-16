@@ -10,12 +10,21 @@ import { buildBridgePayloadAsync, saveBookMount, saveManualPin } from "@/lib/map
  * 「实地」= 验收过的 v13 地图页（public/realmap/index.html）装进 iframe。
  * 这样做的好处：UI 与预览逐像素一致，CSS/交互不再二次转写。
  * 数据仍然走小手机自己的日历/角色/世界书，由宿主 postMessage 注入。
+ *
+ * 两种用法：
+ *  - 应用内浏览（默认）：整屏地图，点返回关掉
+ *  - 选点模式 mode="pick"：底部出现「选这里」，选中后 onPick 回传坐标
  */
+
+export type PickedPlace = { name: string; addr: string; lat: number; lng: number };
+
+export type MapFocus = { lat: number; lng: number; name?: string; addr?: string };
 
 type BridgeIn =
   | { type: "realmap-ready" }
   | { type: "realmap-close" }
   | { type: "realmap-chat"; charId: string; name: string }
+  | { type: "realmap-pick"; place: PickedPlace }
   | { type: "realmap-pin"; pin: { charId: string; lat: number | null; lng?: number; addr?: string } }
   | { type: "realmap-mount"; name: string; on: boolean }
   | {
@@ -32,8 +41,27 @@ type BridgeIn =
       };
     };
 
-export default function RealMapApp({ onClose }: { onClose: () => void }) {
+export default function RealMapApp({
+  onClose,
+  mode,
+  onPick,
+  focus,
+}: {
+  onClose: () => void;
+  mode?: "pick";
+  onPick?: (place: PickedPlace) => void;
+  focus?: MapFocus | null;
+}) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const focusRef = useRef<MapFocus | null>(focus ?? null);
+
+  const sendFocus = useCallback(() => {
+    const win = frameRef.current?.contentWindow;
+    const f = focusRef.current;
+    if (!win || !f) return;
+    win.postMessage({ type: "realmap-focus", lat: f.lat, lng: f.lng, name: f.name, addr: f.addr }, "*");
+    focusRef.current = null;
+  }, []);
 
   const pushData = useCallback(async () => {
     const win = frameRef.current?.contentWindow;
@@ -41,10 +69,17 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
     try {
       const payload = await buildBridgePayloadAsync();
       win.postMessage({ type: "realmap-data", payload }, "*");
+      // 页面拿到数据后还要等一拍才落图，定位指令跟着后面发
+      if (focusRef.current) window.setTimeout(sendFocus, 900);
     } catch {
       // 跨域/未就绪时忽略，等下一次 ready
     }
-  }, []);
+  }, [sendFocus]);
+
+  useEffect(() => {
+    focusRef.current = focus ?? null;
+    if (focus) window.setTimeout(sendFocus, 300);
+  }, [focus, sendFocus]);
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
@@ -57,6 +92,14 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
         return;
       }
       if (data.type === "realmap-close") {
+        onClose();
+        return;
+      }
+      if (data.type === "realmap-pick") {
+        const p = data.place;
+        if (p && typeof p.lat === "number" && typeof p.lng === "number") {
+          onPick?.({ name: p.name || "位置", addr: p.addr || "", lat: p.lat, lng: p.lng });
+        }
         onClose();
         return;
       }
@@ -109,11 +152,13 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onClose, pushData]);
+  }, [onClose, onPick, pushData]);
+
+  const src = mode === "pick" ? "/realmap?mode=pick" : "/realmap";
 
   return (
     <div className="rm-embed">
-      <iframe ref={frameRef} className="rm-embed-frame" src="/realmap" title="实地" />
+      <iframe ref={frameRef} className="rm-embed-frame" src={src} title="实地" />
       <style>{`
         .rm-embed{position:absolute;inset:0;overflow:hidden;background:#06070a}
         .rm-embed-frame{display:block;width:100%;height:100%;border:0;background:#06070a}

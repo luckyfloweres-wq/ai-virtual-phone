@@ -11,6 +11,7 @@ import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-noti
 import { ContactCardGenerateFlow } from "@/components/chat/contact-card-generate-flow";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { findStickerByName } from "@/lib/sticker-data";
+import { satelliteTileUrl, openMapAt } from "@/lib/map-real/static-tile";
 import { splitBilingualText } from "@/lib/bilingual-text";
 import { isInvisibleOrWhitespaceOnly } from "@/lib/rich-message-parser";
 import ReactMarkdown from "react-markdown";
@@ -1461,27 +1462,33 @@ function ImageBubble({
 
 function LocationBubble({ msg }: { msg: ChatMessage }) {
     const d = msg.mediaData;
+    const lat = typeof d?.lat === "number" ? d.lat : null;
+    const lng = typeof d?.lng === "number" ? d.lng : null;
+    const tile = lat != null && lng != null ? satelliteTileUrl(lat, lng, 15) : "";
+    const name = d?.label || "位置";
+    const addr = d?.addr || "";
+    const openable = lat != null && lng != null;
+
     return (
         <div
-            className="chat-location-card w-[220px] rounded-xl overflow-hidden"
+            className="chat-location-card"
+            role={openable ? "button" : undefined}
+            onClick={() => {
+                if (!openable) return;
+                openMapAt({ lat, lng, name, addr });
+            }}
+            style={{ cursor: openable ? "pointer" : "default" }}
         >
-            <div
-                className="chat-location-map w-full h-[100px] flex items-center justify-center relative ui-map-gradient"
-            >
-                {/* Grid pattern for map feel */}
-                <div
-                    className="absolute inset-0 opacity-15 ui-map-grid"
-                />
-                <div className="ts-36 relative z-[1]">📍</div>
+            <div className="chat-location-head">
+                <div className="chat-location-name">{name}</div>
+                {addr ? <div className="chat-location-addr">{addr}</div> : null}
             </div>
-            <div className="chat-location-label px-3 py-2.5 bg-[var(--c-input)] flex items-center gap-2">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--c-success)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                    <circle cx="12" cy="10" r="3" />
-                </svg>
-                <span className="ts-13 text-[var(--c-text)] font-medium">
-                    {d?.label || "位置"}
-                </span>
+            <div
+                className="chat-location-map"
+                style={tile ? { backgroundImage: `url(${tile})` } : undefined}
+            >
+                {openable ? <span className="chat-location-pin" aria-hidden /> : <span className="chat-location-pin-emoji">📍</span>}
+                {openable ? <span className="chat-location-badge">实地</span> : null}
             </div>
         </div>
     );
