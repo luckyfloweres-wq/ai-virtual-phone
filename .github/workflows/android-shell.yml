@@ -1,55 +1,74 @@
 name: Build Android Shell APK
 
+# 产物就是「原壳」本身：只把 dex 里的站点域名换成 SHELL_SITE_URL，其余字节不动。
+# 基准包：android-shell/user-shell/base.apk（用户自己的壳，含导出桥 / 诊断 / 保活）
+# 换壳方式：用新包覆盖替换 base.apk，保持同名即可。
+
 on:
   workflow_dispatch:
     inputs:
       site_url:
-        description: "要加载的自部署站点地址（https://…）"
+        description: "要加载的自部署站点地址（https://…，留空用仓库变量 SHELL_SITE_URL）"
         required: false
         type: string
   push:
     branches: [main]
-    paths: ["android-shell/**", ".github/workflows/android-shell.yml"]
+    paths:
+      - "android-shell/user-shell/**"
+      - ".github/workflows/android-shell.yml"
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 可选签名：仓库 Secrets 配置了 SHELL_KEYSTORE_BASE64 等四项时产出已签名 release
     env:
       SHELL_KEYSTORE_BASE64: ${{ secrets.SHELL_KEYSTORE_BASE64 }}
       SHELL_KEYSTORE_PASSWORD: ${{ secrets.SHELL_KEYSTORE_PASSWORD }}
       SHELL_KEY_ALIAS: ${{ secrets.SHELL_KEY_ALIAS }}
       SHELL_KEY_PASSWORD: ${{ secrets.SHELL_KEY_PASSWORD }}
       SHELL_SITE_URL: ${{ inputs.site_url || vars.SHELL_SITE_URL }}
+
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-python@v5
         with:
-          distribution: temurin
-          java-version: "17"
+          python-version: "3.11"
 
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: "8.7"
-
-      - name: Decode keystore (optional)
-        if: ${{ env.SHELL_KEYSTORE_BASE64 != '' }}
+      - name: Patch shell APK (domain + dex checksum)
         run: |
-          echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
-          echo "SHELL_KEYSTORE_FILE=/tmp/shell.keystore" >> "$GITHUB_ENV"
+          set -euo pipefail
+          URL="${SHELL_SITE_URL:-https://ai-virtual-phone-6ip1.netlify.app}"
+          echo "站点：$URL"
+          mkdir -p dist
+          python3 android-shell/user-shell/patch_apk.py \
+            android-shell/user-shell/base.apk \
+            dist/float-shell-unsigned.apk \
+            "$URL"
 
-      - name: Build APKs
-        run: gradle -p android-shell assembleDebug assembleRelease
+      - name: Align and sign
+        run: |
+          set -euo pipefail
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          echo "build-tools: $BT"
+          "$BT/zipalign" -p -f 4 dist/float-shell-unsigned.apk dist/float-shell-aligned.apk
+          if [ -n "${SHELL_KEYSTORE_BASE64:-}" ]; then
+            echo "$SHELL_KEYSTORE_BASE64" | base64 -d > /tmp/shell.keystore
+            "$BT/apksigner" sign \
+              --ks /tmp/shell.keystore \
+              --ks-pass "pass:$SHELL_KEYSTORE_PASSWORD" \
+              --ks-key-alias "$SHELL_KEY_ALIAS" \
+              --key-pass "pass:$SHELL_KEY_PASSWORD" \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+              --out dist/float-shell.apk dist/float-shell-aligned.apk
+            "$BT/apksigner" verify --print-certs dist/float-shell.apk
+          else
+            echo "::warning::仓库没配签名 Secrets（SHELL_KEYSTORE_BASE64 等四项），本次只产出未签名 APK"
+            cp dist/float-shell-aligned.apk dist/float-shell.apk
+          fi
+          ls -l dist
 
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: float-shell-debug
-          path: android-shell/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: float-shell-release
-          path: android-shell/app/build/outputs/apk/release/*.apk
+          name: float-shell
+          path: dist/float-shell.apk
+          if-no-files-found: error
