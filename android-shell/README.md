@@ -109,3 +109,27 @@ android-shell/
 - `supabase/functions/push-generate/index.ts` 需要是包含 shellpush 广播的最新版
   （改动后需重新部署边缘函数）。
 - Realtime 广播用 service key 直接调 HTTP API，无需额外建表或改配置。
+
+## 现实桥（安卓原生半边）
+
+壳里注入了第二个 JS 接口 `window.RealityBridge`，网页侧封装在
+`lib/reality-bridge/native.ts`，界面在「现实桥 → 自动联动」顶部的状态卡。
+
+**上行（真机 → 小手机）**：`RealitySignalReceiver` 收亮屏/息屏/解锁/插拔电，
+`RealityNotificationService`（需用户开「通知使用权」）收别的 App 的通知，
+`RealityAlarmReceiver` + `AlarmManager` 负责定时规则到点。信号先进
+SharedPreferences 队列（上限 80），网页 `pull()` 取走、处理完 `ack()` 才移除，
+页面没开着也不会丢。
+
+**下行（小手机 → 真机）**：`action(name, argsJson)` 支持 `torch` / `volume` /
+`brightness`（需「修改系统设置」）/ `dnd`（需「勿扰访问」）/ `openApp` /
+`openUrl` / `vibrate` / `notify` / `media`。没授权时返回 `ok:false` 并写明原因，
+不做假装成功。
+
+**定时规则**：网页保存规则后调 `syncRules()`，原生按 `schedule.kind`
+（daily / weekly / interval）排下一次闹钟；开机后 `BootReceiver` 会重排一次
+（系统重启会清空闹钟）。`SCHEDULE_EXACT_ALARM` 拿不到时退化为
+`setAndAllowWhileIdle`。
+
+**签名与站点地址**：`SHELL_SITE_URL`（仓库变量）决定壳加载哪个站点，缺省是
+`https://example.invalid`——没配就会白屏报 ERR_NAME_NOT_RESOLVED。
