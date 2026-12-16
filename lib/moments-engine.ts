@@ -30,7 +30,7 @@ import {
     resolveBinding,
     loadBindingConfig,
     loadApiConfigs,
-    loadPresets,
+    resolveActivePreset,
     loadWorldBooks,
     loadRegexes,
     resolveUserIdentity,
@@ -197,10 +197,8 @@ async function resolveAssemblerInput(
         apiConfig = apiConfigs.find(c => c.id === activeSlot.apiConfigId) ?? null;
     }
 
-    // 3. Load preset (fallback to built-in)
-    const presets = loadPresets();
-    let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) ?? null : null;
-    if (!preset) preset = presets.find(p => p.builtIn) ?? null;
+    // 3. Load preset（系统层常驻，叠加层在此合成）
+    const preset = resolveActivePreset(activeSlot.presetId);
 
     // 4. Load world books
     const allWorldBooks = loadWorldBooks();

@@ -17,6 +17,7 @@ import type {
 } from "./settings-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { createBuiltinPreset, BUILTIN_PRESET_VERSION } from "./builtin-preset";
+import { mergeBuiltinUpgrade, mergePresetLayers, resolvePresetLayerMode } from "./preset-layers";
 import {
     NOVELAI_DEFAULT_MODEL,
     NOVELAI_DEFAULT_NOISE_SCHEDULE,
@@ -194,9 +195,13 @@ export function loadPresets(): PresetConfig[] {
             shouldPersistCleanup = false;
         } else if ((existingBuiltin.builtInVersion ?? 0) < BUILTIN_PRESET_VERSION) {
             const fresh = preserveCustomAppPresetPrompts(createBuiltinPreset(), existingBuiltin);
-            fresh.id = existingBuiltin.id;
+            // 用户手改过内置预设时，升级只补新增条目，绝不覆盖用户这一份
+            const upgraded = mergeBuiltinUpgrade(fresh, existingBuiltin);
+            upgraded.id = existingBuiltin.id;
+            upgraded.locked = existingBuiltin.locked;
+            upgraded.editedAt = existingBuiltin.editedAt;
             const idx = presets.indexOf(existingBuiltin);
-            presets[idx] = fresh;
+            presets[idx] = upgraded;
             savePresets(presets);
             shouldPersistCleanup = false;
         } else if (shouldPersistCleanup) {
@@ -215,6 +220,7 @@ export function resetBuiltinPreset(): void {
     const idx = presets.findIndex(p => p.builtIn);
     const previous = idx >= 0 ? presets[idx] : null;
     const fresh = preserveCustomAppPresetPrompts(createBuiltinPreset(), previous);
+    fresh.locked = true; // 重置回出厂 = 锁回只读
     if (idx >= 0) {
         fresh.id = presets[idx].id; // preserve ID to avoid binding breakage
         presets[idx] = fresh;
@@ -222,6 +228,22 @@ export function resetBuiltinPreset(): void {
         presets.unshift(fresh);
     }
     savePresets(presets);
+}
+
+/**
+ * 生成时真正要用的预设。
+ *
+ * 系统预设永远在；绑定里选的自定义预设按 layerMode 决定是「叠加」还是「整套替换」。
+ * 合成结果只用于本次生成，不写回存储。
+ */
+export function resolveActivePreset(presetId?: string | null): PresetConfig | null {
+    const presets = loadPresets();
+    const builtin = presets.find(p => p.builtIn) ?? null;
+    const chosen = presetId ? presets.find(p => p.id === presetId) ?? null : null;
+    if (!chosen) return builtin;
+    if (chosen.builtIn) return chosen;
+    if (resolvePresetLayerMode(chosen) === "replace") return chosen;
+    return builtin ? mergePresetLayers(builtin, chosen) : chosen;
 }
 
 /** 把采样参数规整到 2 位小数，保留 undefined（泛型保持原字段的可选性）。 */
@@ -302,6 +324,8 @@ export function createPreset(name: string): PresetConfig {
         openai_max_tokens: 0,
         openai_max_context: 100000,
         story_summary_tag: "summary",
+        // 新建预设默认「叠加」：系统层常驻，只管自己覆写/追加的部分
+        layerMode: "overlay",
         prompts: [],
         // 新建预设从第一天起就带上顺序表，避免出现「有条目但没有 order」的中间态
         prompt_order: [],
@@ -316,6 +340,8 @@ export function parsePresetFromJson(text: string, fallbackName: string = "导入
         if (isUnsupportedPresetFormat(obj)) throw new Error(UNSUPPORTED_IMPORT_FORMAT);
 
         const preset = createPreset(obj.name || fallbackName);
+        // 导入的是完整预设，默认整套替换；叠在系统层上会把角色卡与格式指令注入两遍
+        preset.layerMode = obj.layerMode === "overlay" ? "overlay" : "replace";
 
         // Extract basic fields
         if (typeof obj.temperature === "number") preset.temperature = obj.temperature;

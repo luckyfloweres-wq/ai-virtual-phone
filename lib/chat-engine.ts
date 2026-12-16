@@ -31,7 +31,7 @@ import {
     resolveBinding,
     loadBindingConfig,
     loadApiConfigs,
-    loadPresets,
+        resolveActivePreset,
     loadWorldBooks,
     loadRegexes,
     resolveUserIdentity,
@@ -1839,9 +1839,8 @@ export async function buildChatPromptMessages(
     const config = apiConfigs.find(c => c.id === activeSlot.apiConfigId);
     if (!config) throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
 
-    const presets = loadPresets();
-    let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) || null : null;
-    if (!preset) preset = presets.find(p => p.builtIn) ?? null;
+    // 系统层常驻：绑定里选的是「叠加」预设时，在这里与系统预设合成
+    let preset = resolveActivePreset(activeSlot.presetId);
     const promptProfile = options?.promptProfile;
     if (preset && promptProfile) {
         preset = applyCustomPromptProfileToPreset(preset, promptProfile);

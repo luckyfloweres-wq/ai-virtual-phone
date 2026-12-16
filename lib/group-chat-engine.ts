@@ -46,7 +46,7 @@ import {
     resolveBinding,
     loadBindingConfig,
     loadApiConfigs,
-    loadPresets,
+    resolveActivePreset,
     loadWorldBooks,
     loadRegexes,
     resolveUserIdentity,
@@ -306,9 +306,8 @@ async function buildGroupChatPromptMessages(
     const config = apiConfigs.find(c => c.id === boundConfigId);
     if (!config) throw new ChatEngineError("API Configuration not found for group chat.");
 
-    const presets = loadPresets();
-    let preset = activeSlot.presetId ? presets.find(p => p.id === activeSlot.presetId) || null : null;
-    if (!preset) preset = presets.find(p => p.builtIn) ?? null;
+    // 系统层常驻：叠加层在这里与系统预设合成
+    let preset = resolveActivePreset(activeSlot.presetId);
     const promptProfile = options?.promptProfile ?? undefined;
     if (preset && promptProfile) {
         preset = applyCustomPromptProfileToPreset(preset, promptProfile);

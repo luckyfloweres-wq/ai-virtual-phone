@@ -68,7 +68,7 @@ import { getWeekStartIso } from "./calendar-utils";
 import {
   loadApiConfigs,
   loadBindingConfig,
-  loadPresets,
+  resolveActivePreset,
   loadRegexes,
   loadWorldBooks,
   resolveBinding,
@@ -98,12 +98,12 @@ function resolveCheckPhoneConfigs(characterId: string): {
 } {
   const binding = resolveBinding(loadBindingConfig(), characterId, "checkphone");
   const apiConfigs = loadApiConfigs();
-  const presets = loadPresets();
   const allWorldBooks = loadWorldBooks();
   const allRegexes = loadRegexes();
 
   const apiConfig = apiConfigs.find((item) => item.id === binding.apiConfigId) ?? apiConfigs[0] ?? null;
-  const preset = presets.find((item) => item.id === binding.presetId) ?? presets[0] ?? null;
+  // 系统层常驻：叠加层在这里与系统预设合成；未绑定时回落到第一个预设
+  const preset = resolveActivePreset(binding.presetId);
   const worldBooks = (binding.worldBookIds ?? [])
     .map((id) => allWorldBooks.find((item) => item.id === id))
     .filter(Boolean) as WorldBookConfig[];

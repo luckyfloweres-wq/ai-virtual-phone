@@ -65,9 +65,20 @@ export type Prompt = {
     tags?: string[];
 };
 
+/** 自定义预设与系统层的关系：overlay=系统常驻、本预设覆写/追加；replace=整套替换。 */
+export type PresetLayerMode = "overlay" | "replace";
+
 export type PresetConfig = SettingItemMeta & {
     builtIn?: boolean;
     builtInVersion?: number;
+    /** 只读锁：内置预设默认锁住，解锁后才能改条目/顺序。 */
+    locked?: boolean;
+    /** 用户改过内置预设本体的时间戳。存在即表示升级时要保留用户这一份。 */
+    editedAt?: number;
+    /** 与系统层的关系；老数据没有该字段，按 replace 处理。 */
+    layerMode?: PresetLayerMode;
+    /** 内置预设升级时自动补进来的新条目 identifier，用于在界面上提示「官方已更新」。 */
+    pendingBuiltinAdditions?: string[];
     temperature: number;
     top_p: number;
     top_k: number;
