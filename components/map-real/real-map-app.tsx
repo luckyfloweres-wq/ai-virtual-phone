@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { upsertCalendarScheduleItem } from "@/lib/calendar-storage";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-import { buildBridgePayload } from "@/lib/map-real/storage";
+import { buildBridgePayloadAsync } from "@/lib/map-real/storage";
 
 /**
  * 「实地」= 验收过的 v13 地图页（public/realmap/index.html）装进 iframe。
@@ -24,11 +24,12 @@ type BridgeIn =
 export default function RealMapApp({ onClose }: { onClose: () => void }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
 
-  const pushData = useCallback(() => {
+  const pushData = useCallback(async () => {
     const win = frameRef.current?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage({ type: "realmap-data", payload: buildBridgePayload() }, "*");
+      const payload = await buildBridgePayloadAsync();
+      win.postMessage({ type: "realmap-data", payload }, "*");
     } catch {
       // 跨域/未就绪时忽略，等下一次 ready
     }

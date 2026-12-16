@@ -1,5 +1,9 @@
 import { kvGet } from "@/lib/kv-db";
 import { loadCharacters } from "@/lib/character-storage";
+import {
+  ensureSettingsStorageHydrated,
+  loadWorldBooks,
+} from "@/lib/settings-storage";
 import type { CalendarWeekPlan } from "@/lib/calendar-types";
 import { locate, primaryPlace } from "./place-rules";
 import type { RealChar, RealPoint, RealSchedule } from "./types";
@@ -220,9 +224,11 @@ export type BridgePayload = {
   /** [charId, date, start, end, place, title] */
   events: [string, string, string, string, string, string][];
   books: string[];
+  /** 书名 → 是否已在小手机里挂载（来自绑定配置的 worldBookIds） */
+  mount: Record<string, boolean>;
 };
 
-export function buildBridgePayload(): BridgePayload {
+function buildCorePayload(): { chars: BridgePayload["chars"]; events: BridgePayload["events"] } {
   const characters = loadCharacters();
   const nameById = new Map(characters.map(c => [c.id, c.name]));
   const plans = loadAllCalendarPlans();
@@ -260,7 +266,45 @@ export function buildBridgePayload(): BridgePayload {
   chars.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
   events.sort((a, b) => (a[1] === b[1] ? a[2].localeCompare(b[2]) : a[1].localeCompare(b[1])));
 
-  return { chars, events, books: loadMountedBooks() };
+  return { chars, events };
+}
+
+/** 同步版：世界书走老 localStorage 兜底（没有就空着） */
+export function buildBridgePayload(): BridgePayload {
+  const books = loadMountedBooks();
+  return { ...buildCorePayload(), books, mount: Object.fromEntries(books.map(name => [name, true])) };
+}
+
+/**
+ * 异步版（装进 App 走这条）：世界书在小手机的 IndexedDB（AiPhoneSettingsDB.worldBooks），
+ * localStorage 里早就没有了，所以必须走 settings-storage 读。
+ * 规则（用户定的）：地图这个 App 里世界书权限最高 —— 书库里有什么就全部视为已挂载，
+ * 不看全局默认、不看角色绑定，也不回写任何设置。
+ */
+export async function buildBridgePayloadAsync(): Promise<BridgePayload> {
+  const { books, mount } = await loadWorldBookState();
+  return { ...buildCorePayload(), books, mount };
+}
+
+export async function loadWorldBookState(): Promise<{ books: string[]; mount: Record<string, boolean> }> {
+  if (typeof window === "undefined") return { books: [], mount: {} };
+  try {
+    await ensureSettingsStorageHydrated();
+  } catch {
+    // 读取失败就继续，最多是书单空着
+  }
+  try {
+    const names = loadWorldBooks()
+      .map(book => book.name)
+      .filter(Boolean);
+    if (names.length) {
+      return { books: names, mount: Object.fromEntries(names.map(name => [name, true])) };
+    }
+  } catch {
+    // 落到旧键兜底
+  }
+  const fallback = loadMountedBooks();
+  return { books: fallback, mount: Object.fromEntries(fallback.map(name => [name, true])) };
 }
 
 export function loadMountedBooks(): string[] {
