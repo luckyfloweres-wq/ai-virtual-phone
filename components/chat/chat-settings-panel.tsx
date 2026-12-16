@@ -40,6 +40,7 @@ import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
 import { resolveUserIdentity, loadBindingConfig, loadPresets, resolveBinding } from "@/lib/settings-storage";
+import { describeActivePreset } from "@/lib/preset-layers";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
@@ -349,8 +350,17 @@ export function ChatSettingsPanel({
         };
         reader.readAsText(file);
     };
-    const statusPresetSupported = useMemo(() => {
-        if (session.isGroup) return false;
+    // 聊天信息里显示「系统 vX + 你的 XX」，避免回头忘了自己挂了什么预设
+    const activePresetLabel = useMemo(() => {
+        try {
+            const slot = resolveBinding(loadBindingConfig(), session.contactId, "chat");
+            const presets = loadPresets();
+            const builtin = presets.find(item => item.builtIn) ?? null;
+            const chosen = slot.presetId ? presets.find(item => item.id === slot.presetId) ?? null : null;
+            return describeActivePreset(builtin, chosen);
+        } catch { return "系统预设"; }
+    }, [session.contactId]);
+    const statusPresetSupported = useMemo(() => {        if (session.isGroup) return false;
         try {
             const slot = resolveBinding(loadBindingConfig(), session.contactId, "chat");
             const presets = loadPresets();
@@ -861,6 +871,17 @@ export function ChatSettingsPanel({
                             <div className="menu-right"><ChevronRight size={16} /></div>
                         </button>
                     )}
+                </div>
+
+                {/* 当前生效：系统层 + 叠加层，只在这里显示，不进聊天输入区 */}
+                <div className="menu-group">
+                    <div className="menu-item" style={{ cursor: "default" }}>
+                        <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
+                        <div className="menu-label-group">
+                            <span className="menu-label">当前生效</span>
+                            <span className="menu-desc">{activePresetLabel}</span>
+                        </div>
+                    </div>
                 </div>
 
                 {/* Group member management */}
