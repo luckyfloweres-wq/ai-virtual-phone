@@ -29,6 +29,13 @@ import {
   type ScreenChatSettings,
 } from "@/lib/reality-bridge/storage";
 import type { BridgeRule } from "@/lib/reality-bridge/types";
+import {
+  hasNativeBridge,
+  pushNativeTestSignal,
+  readNativeStatus,
+  requestNativePermission,
+  type NativeBridgeStatus,
+} from "@/lib/reality-bridge/native";
 import { createShortcutCommand, loadRecentShortcutCommands, type ShortcutCommand } from "@/lib/shortcut-command-client";
 import { enableOfflinePush, isShellEnvironment } from "@/lib/push-client";
 import {
@@ -246,6 +253,26 @@ export function RealityBridgeApp({ onClose, onNotice }: {
   const [closing, setClosing] = useState(false);
   const [spinTurns, setSpinTurns] = useState(0);
   const [mainSec, setMainSec] = useState<"rules" | "shortcuts" | "queries" | "screen">("rules");
+  /* 安卓现实桥：壳里才有真机能力，这里只负责把它的状态摊开给用户看 */
+  const [nativeStatus, setNativeStatus] = useState<NativeBridgeStatus | null>(null);
+  useEffect(() => { setNativeStatus(readNativeStatus()); }, [tab, mainSec]);
+
+  /* 规则里的「真机动作」参数逐项改：只覆盖变化的键，其余保持原样 */
+  const patchDeviceArgs = (patch: Record<string, unknown>) => {
+    setEditing(prev => {
+      if (!prev?.actions.deviceAction) return prev;
+      return {
+        ...prev,
+        actions: {
+          ...prev.actions,
+          deviceAction: {
+            action: prev.actions.deviceAction.action,
+            args: { ...(prev.actions.deviceAction.args ?? {}), ...patch },
+          },
+        },
+      };
+    });
+  };
   const [screenChat, setScreenChat] = useState<ScreenChatSettings>(() => loadScreenChatSettings());
   const [editingScreenChat, setEditingScreenChat] = useState<ScreenChatSettings | null>(null);
   const [histSec, setHistSec] = useState<"feed" | "commands">("feed");
@@ -992,6 +1019,60 @@ export function RealityBridgeApp({ onClose, onNotice }: {
                       <button type="button" className={`rb-chip${mainSec === "screen" ? " active" : ""}`} onClick={() => setMainSec("screen")}>屏幕速聊</button>
                     </div>
                   </div>
+                  {mainSec === "rules" ? (
+                    <div className="rb-card">
+                      <div className="rb-feed-head">
+                        <span className="rb-type">安卓现实桥</span>
+                        <span className="rb-time">{nativeStatus ? `已连接 v${nativeStatus.version}` : "未连接（浏览器）"}</span>
+                      </div>
+                      {nativeStatus ? (
+                        <>
+                          <p className="rb-payload">
+                            真机上的事会自己送进来：亮屏/息屏、插拔电、解锁、收到的通知、到点的定时规则。
+                            角色也能反过来让手机做事：手电、音量、亮度、勿扰、开应用、媒体键。
+                          </p>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "10px 0" }}>
+                            {([
+                              { key: "notificationListener" as const, label: "通知使用权", on: nativeStatus.notificationListener },
+                              { key: "writeSettings" as const, label: "改亮度", on: nativeStatus.writeSettings },
+                              { key: "dnd" as const, label: "勿扰访问", on: nativeStatus.dnd },
+                            ]).map(item => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                className={`rb-chip${item.on ? " active" : ""}`}
+                                onClick={() => {
+                                  if (item.on) return;
+                                  requestNativePermission(item.key);
+                                  onNotice?.("已打开系统授权页，勾选后回来再点一次就能看到变化");
+                                }}
+                              >
+                                {item.on ? "✓ " : "未授权 · "}{item.label}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="rb-hint">还有 {nativeStatus.pending} 条信号没被取走。点「测试一发」塞一条假信号，能立刻确认整条链路是通的。</p>
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="rb-btn ghost"
+                              onClick={() => {
+                                pushNativeTestSignal("测试", "来自安卓壳的测试信号");
+                                setNativeStatus(readNativeStatus());
+                                onNotice?.("已塞入一条测试信号，等它出现在下面的记录里");
+                              }}
+                            >测试一发</button>
+                            <button type="button" className="rb-btn ghost" onClick={() => void syncNow()}>立即同步</button>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="rb-help">
+                          现在是在浏览器里打开的，读不到真机状态。用安卓 App 打开这一页，这张卡会变成「已连接」，
+                          那时才能开手电、调音量、读通知、按原生闹钟定时触发。
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                   {mainSec === "rules" ? (rules.length === 0 ? (
                     <div className="rb-empty">
                       <b>还没有联动</b>
@@ -1309,6 +1390,206 @@ export function RealityBridgeApp({ onClose, onNotice }: {
               </select>
             </label>
             <p className="rb-hint">短时间反复收到同一信号（比如一小时内多次打开某个 APP）时，间隔内的重复消息只存档，不再打扰角色。</p>
+            <label>关键词过滤（可选）
+              <input
+                value={editing.payloadFilter ?? ""}
+                maxLength={80}
+                placeholder="例如 抖音|快手（多个用 | 分隔）"
+                onChange={event => setEditing({ ...editing, payloadFilter: event.target.value })}
+              />
+            </label>
+            <p className="rb-hint">信号类型太粗时用它挑：只有正文里出现这些词才触发，其余只存档。</p>
+            <label>延迟执行
+              <select
+                value={editing.delayMinutes ?? 0}
+                onChange={event => setEditing({ ...editing, delayMinutes: Number(event.target.value) || 0 })}
+              >
+                <option value={0}>立刻执行</option>
+                <option value={5}>5 分钟后</option>
+                <option value={10}>10 分钟后</option>
+                <option value={30}>30 分钟后</option>
+                <option value={60}>1 小时后</option>
+              </select>
+            </label>
+            <p className="rb-hint">「先安静一会儿再说」：先收下这条信号，过一会儿再让角色开口。</p>
+            <label>定时触发
+              <select
+                value={editing.schedule?.kind ?? ""}
+                onChange={event => {
+                  const kind = event.target.value;
+                  if (kind === "daily") setEditing({ ...editing, schedule: { kind: "daily", time: editing.schedule?.time ?? "09:00" } });
+                  else if (kind === "weekly") setEditing({ ...editing, schedule: { kind: "weekly", time: editing.schedule?.time ?? "09:00", weekday: editing.schedule?.weekday ?? 1 } });
+                  else if (kind === "interval") setEditing({ ...editing, schedule: { kind: "interval", minutes: editing.schedule?.minutes ?? 360 } });
+                  else setEditing({ ...editing, schedule: undefined });
+                }}
+              >
+                <option value="">不启用（只等外面来信号）</option>
+                <option value="daily">每天到点</option>
+                <option value="weekly">每周到点</option>
+                <option value="interval">每隔一段时间</option>
+              </select>
+            </label>
+            {editing.schedule?.kind === "weekly" ? (
+              <label>星期几
+                <select
+                  value={editing.schedule?.weekday ?? 1}
+                  onChange={event => setEditing({ ...editing, schedule: { kind: "weekly", time: editing.schedule?.time ?? "09:00", weekday: Number(event.target.value) } })}
+                >
+                  <option value={0}>周日</option>
+                  <option value={1}>周一</option>
+                  <option value={2}>周二</option>
+                  <option value={3}>周三</option>
+                  <option value={4}>周四</option>
+                  <option value={5}>周五</option>
+                  <option value={6}>周六</option>
+                </select>
+              </label>
+            ) : null}
+            {editing.schedule?.kind === "daily" || editing.schedule?.kind === "weekly" ? (
+              <label>几点几分
+                <input
+                  type="time"
+                  value={editing.schedule?.time ?? "09:00"}
+                  onChange={event => {
+                    const time = event.target.value || "09:00";
+                    if (editing.schedule?.kind === "weekly") {
+                      setEditing({ ...editing, schedule: { kind: "weekly", time, weekday: editing.schedule?.weekday ?? 1 } });
+                    } else {
+                      setEditing({ ...editing, schedule: { kind: "daily", time } });
+                    }
+                  }}
+                />
+              </label>
+            ) : null}
+            {editing.schedule?.kind === "interval" ? (
+              <label>每隔多少分钟
+                <input
+                  type="number"
+                  min={5}
+                  max={1440}
+                  value={editing.schedule?.minutes ?? 360}
+                  onChange={event => setEditing({ ...editing, schedule: { kind: "interval", minutes: Math.max(5, Math.min(1440, Number(event.target.value) || 60)) } })}
+                />
+              </label>
+            ) : null}
+            <p className="rb-hint">定时不需要任何外部信号。在安卓 App 里由系统闹钟负责，页面关掉也会到点；在浏览器里只有页面开着才响。</p>
+            <label>真机动作（安卓 App 内有效）
+              <select
+                value={editing.actions.deviceAction?.action ?? ""}
+                onChange={event => {
+                  const action = event.target.value;
+                  const defaults: Record<string, Record<string, unknown>> = {
+                    torch: { mode: "toggle" },
+                    volume: { mode: "up", step: 1 },
+                    brightness: { value: 0.5 },
+                    dnd: { mode: "on" },
+                    openApp: { name: "" },
+                    media: { key: "toggle" },
+                    vibrate: { ms: 300 },
+                    notify: { title: "现实桥", body: "" },
+                  };
+                  setEditing({
+                    ...editing,
+                    actions: {
+                      ...editing.actions,
+                      deviceAction: action ? { action, args: defaults[action] ?? {} } : undefined,
+                    },
+                  });
+                }}
+              >
+                <option value="">不操作设备</option>
+                <option value="torch">手电筒</option>
+                <option value="volume">调音量</option>
+                <option value="brightness">调亮度</option>
+                <option value="dnd">勿扰模式</option>
+                <option value="openApp">打开某个应用</option>
+                <option value="media">媒体键（播放/下一首）</option>
+                <option value="vibrate">震一下</option>
+                <option value="notify">弹系统通知</option>
+              </select>
+            </label>
+            {editing.actions.deviceAction?.action === "torch" ? (
+              <label>手电怎么动
+                <select
+                  value={String(editing.actions.deviceAction?.args?.mode ?? "toggle")}
+                  onChange={event => patchDeviceArgs({ mode: event.target.value })}
+                >
+                  <option value="toggle">切换（开↔关）</option>
+                  <option value="on">打开</option>
+                  <option value="off">关闭</option>
+                </select>
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "volume" ? (
+              <label>音量怎么动
+                <select
+                  value={String(editing.actions.deviceAction?.args?.mode ?? "up")}
+                  onChange={event => patchDeviceArgs({ mode: event.target.value })}
+                >
+                  <option value="up">调大一点</option>
+                  <option value="down">调小一点</option>
+                  <option value="mute">静音</option>
+                  <option value="max">最大</option>
+                </select>
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "brightness" ? (
+              <label>亮度（0–1）
+                <input
+                  type="number"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={Number(editing.actions.deviceAction?.args?.value ?? 0.5)}
+                  onChange={event => patchDeviceArgs({ value: Math.max(0.05, Math.min(1, Number(event.target.value) || 0.5)), percent: true })}
+                />
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "dnd" ? (
+              <label>勿扰怎么切
+                <select
+                  value={String(editing.actions.deviceAction?.args?.mode ?? "on")}
+                  onChange={event => patchDeviceArgs({ mode: event.target.value })}
+                >
+                  <option value="on">开勿扰</option>
+                  <option value="off">关勿扰</option>
+                  <option value="priority">只留重要</option>
+                </select>
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "openApp" ? (
+              <label>应用名
+                <input
+                  value={String(editing.actions.deviceAction?.args?.name ?? "")}
+                  maxLength={30}
+                  placeholder="例如 微信、网易云音乐"
+                  onChange={event => patchDeviceArgs({ name: event.target.value })}
+                />
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "media" ? (
+              <label>媒体键
+                <select
+                  value={String(editing.actions.deviceAction?.args?.key ?? "toggle")}
+                  onChange={event => patchDeviceArgs({ key: event.target.value })}
+                >
+                  <option value="toggle">播放/暂停</option>
+                  <option value="next">下一首</option>
+                  <option value="prev">上一首</option>
+                </select>
+              </label>
+            ) : null}
+            {editing.actions.deviceAction?.action === "notify" ? (
+              <label>通知正文
+                <input
+                  value={String(editing.actions.deviceAction?.args?.body ?? "")}
+                  maxLength={80}
+                  placeholder="支持 {payload} 占位"
+                  onChange={event => patchDeviceArgs({ body: event.target.value })}
+                />
+              </label>
+            ) : null}
+            <p className="rb-hint">真机动作只在安卓 App 里真的执行；浏览器里会如实记成「需要安卓壳」，不会假装成功。</p>
             </div>
             ) : null}
 
