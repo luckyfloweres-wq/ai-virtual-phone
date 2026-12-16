@@ -736,7 +736,7 @@ export function CopilotPanel({ onBack }: Props) {
                         : ledgerView;
 
     return (
-        <div style={{ position: "absolute", inset: 0, zIndex: 120, background: C.bg, color: C.ink, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div style={{ position: "absolute", inset: 0, zIndex: 120, background: C.bg, color: C.ink, display: "flex", flexDirection: "column", overflow: "hidden", paddingTop: "var(--safe-area-top, 48px)", paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
             <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "radial-gradient(90% 55% at 50% 0%, rgba(232,195,122,.10), transparent 62%), radial-gradient(70% 40% at 100% 10%, rgba(255,91,82,.10), transparent 60%)" }} />
             {header}
             {!showSettings && !currentCompany && seg}
