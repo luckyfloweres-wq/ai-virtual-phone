@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { upsertCalendarScheduleItem } from "@/lib/calendar-storage";
 import { getWeekStartIso } from "@/lib/calendar-utils";
-import { buildBridgePayloadAsync } from "@/lib/map-real/storage";
+import { buildBridgePayloadAsync, saveManualPin } from "@/lib/map-real/storage";
 
 /**
  * 「实地」= 验收过的 v13 地图页（public/realmap/index.html）装进 iframe。
@@ -16,6 +16,7 @@ type BridgeIn =
   | { type: "realmap-ready" }
   | { type: "realmap-close" }
   | { type: "realmap-chat"; charId: string; name: string }
+  | { type: "realmap-pin"; pin: { charId: string; lat: number | null; lng?: number; addr?: string } }
   | {
       type: "realmap-add-event";
       event: { charId: string; day: string; from: string; to: string; place: string; title: string };
@@ -47,6 +48,17 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
       }
       if (data.type === "realmap-close") {
         onClose();
+        return;
+      }
+      if (data.type === "realmap-pin") {
+        const p = data.pin;
+        if (!p || !p.charId) return;
+        // 钉子存宿主（lat 为 null 表示撤销）。不回推 payload：页面自己已经重排好了，
+        // 回推反而会把刚点的位置冲掉。
+        saveManualPin(
+          p.charId,
+          p.lat == null || p.lng == null ? null : { lat: p.lat, lng: p.lng, addr: p.addr },
+        );
         return;
       }
       if (data.type === "realmap-add-event") {

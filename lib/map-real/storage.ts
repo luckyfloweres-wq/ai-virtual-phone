@@ -1,4 +1,4 @@
-import { kvGet } from "@/lib/kv-db";
+import { kvGet, kvSet } from "@/lib/kv-db";
 import { loadCharacters } from "@/lib/character-storage";
 import {
   ensureSettingsStorageHydrated,
@@ -8,6 +8,7 @@ import type { CalendarWeekPlan } from "@/lib/calendar-types";
 import { locate, primaryPlace } from "./place-rules";
 import type { RealChar, RealPoint, RealSchedule } from "./types";
 import { cityOf } from "./geo";
+import { extractMemoryPlaces } from "./memory-places";
 
 const CALENDAR_KEY = "ai_phone_calendar_plans_v1";
 /** 世界书常见的几个存储键（不同分支/插件命名不一，退化到空） */
@@ -226,7 +227,41 @@ export type BridgePayload = {
   books: string[];
   /** 书名 → 是否已在小手机里挂载（来自绑定配置的 worldBookIds） */
   mount: Record<string, boolean>;
+  /** 手动钉点：[charId, lat, lng, addr] —— 存在宿主这边，否则一写日历回推就丢、人就跳走 */
+  manual: [string, number, number, string][];
+  /** 短期记忆地点：[charId, place, lat, lng, at, snippet] */
+  memory: [string, string, number, number, string, string][];
 };
+
+const MANUAL_PINS_KEY = "ai_phone_map_manual_pins_v1";
+
+type ManualPinStore = Record<string, { lat: number; lng: number; addr?: string }>;
+
+export function loadManualPins(): ManualPinStore {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = kvGet(MANUAL_PINS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as ManualPinStore) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveManualPin(charId: string, pin: { lat: number; lng: number; addr?: string } | null): void {
+  if (typeof window === "undefined" || !charId) return;
+  try {
+    const store = loadManualPins();
+    if (pin && typeof pin.lat === "number" && typeof pin.lng === "number") {
+      store[charId] = { lat: pin.lat, lng: pin.lng, addr: pin.addr };
+    } else {
+      delete store[charId];
+    }
+    kvSet(MANUAL_PINS_KEY, JSON.stringify(store));
+  } catch {
+    // 存不进就算了，地图那边本轮仍是准的
+  }
+}
 
 function buildCorePayload(): { chars: BridgePayload["chars"]; events: BridgePayload["events"] } {
   const characters = loadCharacters();
@@ -272,7 +307,13 @@ function buildCorePayload(): { chars: BridgePayload["chars"]; events: BridgePayl
 /** 同步版：世界书走老 localStorage 兜底（没有就空着） */
 export function buildBridgePayload(): BridgePayload {
   const books = loadMountedBooks();
-  return { ...buildCorePayload(), books, mount: Object.fromEntries(books.map(name => [name, true])) };
+  return {
+    ...buildCorePayload(),
+    books,
+    mount: Object.fromEntries(books.map(name => [name, true])),
+    manual: [],
+    memory: [],
+  };
 }
 
 /**
@@ -282,8 +323,22 @@ export function buildBridgePayload(): BridgePayload {
  * 不看全局默认、不看角色绑定，也不回写任何设置。
  */
 export async function buildBridgePayloadAsync(): Promise<BridgePayload> {
+  const core = buildCorePayload();
   const { books, mount } = await loadWorldBookState();
-  return { ...buildCorePayload(), books, mount };
+  const pins = loadManualPins();
+  const manual: BridgePayload["manual"] = Object.entries(pins)
+    .filter(([, pin]) => pin && typeof pin.lat === "number" && typeof pin.lng === "number")
+    .map(([charId, pin]) => [charId, pin.lat, pin.lng, pin.addr ?? ""] as [string, number, number, string]);
+  const memoryMap = extractMemoryPlaces(core.chars.map(c => c.id));
+  const memory: BridgePayload["memory"] = Object.values(memoryMap).map(m => [
+    m.charId,
+    m.place,
+    m.lat,
+    m.lng,
+    m.at,
+    m.snippet,
+  ]);
+  return { ...core, books, mount, manual, memory };
 }
 
 export async function loadWorldBookState(): Promise<{ books: string[]; mount: Record<string, boolean> }> {
