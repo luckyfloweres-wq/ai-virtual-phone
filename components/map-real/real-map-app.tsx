@@ -75,7 +75,7 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="rm-embed">
-      <iframe ref={frameRef} className="rm-embed-frame" src="/realmap/index.html" title="实地" />
+      <iframe ref={frameRef} className="rm-embed-frame" src="/realmap" title="实地" />
       <style>{`
         .rm-embed{position:absolute;inset:0;overflow:hidden;background:#06070a}
         .rm-embed-frame{display:block;width:100%;height:100%;border:0;background:#06070a}
