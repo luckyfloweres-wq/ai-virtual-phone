@@ -39,8 +39,8 @@ import { triggerDeleteFriendReaction } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
-import { resolveUserIdentity, loadBindingConfig, loadPresets, resolveBinding } from "@/lib/settings-storage";
-import { describeActivePreset } from "@/lib/preset-layers";
+import { resolveUserIdentity, loadPresets, savePresets, resolveChatPreset } from "@/lib/settings-storage";
+import { describeActivePreset, summarizePresetTags, retagDialoguePrompts, resolvePresetLayerMode } from "@/lib/preset-layers";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
@@ -350,24 +350,77 @@ export function ChatSettingsPanel({
         };
         reader.readAsText(file);
     };
-    // 聊天信息里显示「系统 vX + 你的 XX」，避免回头忘了自己挂了什么预设
-    const activePresetLabel = useMemo(() => {
+    const [showPresetPicker, setShowPresetPicker] = useState(false);
+    const [presetTick, setPresetTick] = useState(0);
+    // 聊天预设：单聊走「聊天」，群聊/围观群走「群聊」，与引擎解析同一套 appId / 语境
+    const presetAppId = session.isGroup ? "group_chat" : "chat";
+    const presetActiveTags = useMemo(() => {
+        const tags = session.isGroup ? ["group_chat", "text"] : ["chat", "text"];
+        if (session.isSpectator) tags.push("spectator");
+        return tags;
+    }, [session.isGroup, session.isSpectator]);
+    // 优先级：本会话 → 角色×应用 → 应用 → 角色 → 全局，命中哪层就显示哪层
+    const presetInfo = useMemo(() => {
         try {
-            const slot = resolveBinding(loadBindingConfig(), session.contactId, "chat");
+            const resolved = resolveChatPreset({
+                characterId: session.isGroup ? undefined : session.contactId,
+                appId: presetAppId,
+                sessionPresetId: session.presetId,
+            });
             const presets = loadPresets();
             const builtin = presets.find(item => item.builtIn) ?? null;
-            const chosen = slot.presetId ? presets.find(item => item.id === slot.presetId) ?? null : null;
-            return describeActivePreset(builtin, chosen);
-        } catch { return "系统预设"; }
-    }, [session.contactId]);
-    const statusPresetSupported = useMemo(() => {        if (session.isGroup) return false;
+            const report = summarizePresetTags(resolved.preset, presetActiveTags);
+            return {
+                ...resolved,
+                builtin,
+                report,
+                label: describeActivePreset(builtin, resolved.chosen),
+            };
+        } catch { return null; }
+        // presetTick：选了预设后手动触发重算（session 是可变对象）
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session.contactId, session.isGroup, session.isSpectator, session.presetId, presetAppId, presetActiveTags, presetTick]);
+    const presetSourceText = useMemo(() => {
+        if (!presetInfo) return "";
+        const { chain } = presetInfo;
+        if (chain.source === "session") return "本会话";
+        if (chain.source === "char-app") return "角色×应用";
+        if (chain.source === "app") return `应用「${presetAppId === "group_chat" ? "群聊" : "聊天"}」`;
+        if (chain.source === "character") return "角色绑定";
+        return "全局默认";
+    }, [presetInfo, presetAppId]);
+    const activePresetLabel = presetInfo
+        ? `${presetSourceText} · ${presetInfo.label}${presetInfo.missingPresetId ? "（原预设已不存在，已回落）" : ""}`
+        : "系统预设";
+    const openPresetPicker = () => setShowPresetPicker(true);
+    const applySessionPreset = (presetId?: string) => {
+        updateSession({ presetId });
+        setPresetTick(v => v + 1);
+        setShowPresetPicker(false);
+    };
+    /** 把这份预设里「对话类但语境对不上」的条目，tag 改成当前会话的语境（只改这一份预设） */
+    const retagActivePreset = () => {
+        const target = presetInfo?.chosen;
+        if (!target || target.builtIn) return;
+        const presets = loadPresets();
+        const idx = presets.findIndex(item => item.id === target.id);
+        if (idx < 0) return;
+        const { prompts, changed } = retagDialoguePrompts(presets[idx], presetActiveTags);
+        if (changed === 0) return;
+        if (!window.confirm(`把「${target.name || "这份预设"}」里 ${changed} 条对话条目的语境改成当前会话（${presetActiveTags.join(" + ")}）？\n只改这一份预设，其它预设不受影响。`)) return;
+        presets[idx] = { ...presets[idx], prompts, editedAt: Date.now() };
+        savePresets(presets);
+        setPresetTick(v => v + 1);
+    };
+    const statusPresetSupported = useMemo(() => {
+        if (session.isGroup) return false;
         try {
-            const slot = resolveBinding(loadBindingConfig(), session.contactId, "chat");
-            const presets = loadPresets();
-            const preset = (slot.presetId ? presets.find(item => item.id === slot.presetId) : null) ?? presets.find(item => item.builtIn) ?? null;
+            // 走与生成同一套解析：本会话预设优先，其次角色/应用/全局
+            const preset = presetInfo?.chosen ?? presetInfo?.builtin ?? null;
             return !!preset && presetSupportsStatusRegion(preset.prompts.map(item => item.content));
         } catch { return false; }
-    }, [session.isGroup, session.contactId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session.isGroup, session.contactId, session.presetId, presetInfo, presetTick]);
     const saveStatusRegion = (next: StatusRegionConfig) => {
         setStatusRegion(next);
         saveStatusRegionConfig(session.id, next);
@@ -873,15 +926,21 @@ export function ChatSettingsPanel({
                     )}
                 </div>
 
-                {/* 当前生效：系统层 + 叠加层，只在这里显示，不进聊天输入区 */}
+                {/* 聊天预设：本会话优先级最高，点开就能换，不用去角色那边改绑定 */}
                 <div className="menu-group">
-                    <div className="menu-item" style={{ cursor: "default" }}>
+                    <button className="menu-item" onClick={openPresetPicker}>
                         <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
                         <div className="menu-label-group">
-                            <span className="menu-label">当前生效</span>
+                            <span className="menu-label">聊天预设</span>
                             <span className="menu-desc">{activePresetLabel}</span>
+                            {presetInfo && presetInfo.report.retaggable > 0 && (
+                                <span className="menu-desc" style={{ color: "var(--c-danger)" }}>
+                                    另有 {presetInfo.report.retaggable} 条因语境不匹配被跳过
+                                </span>
+                            )}
                         </div>
-                    </div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>
                 </div>
 
                 {/* Group member management */}
@@ -1800,6 +1859,81 @@ export function ChatSettingsPanel({
                     </div>
                 </div>
             )}
+            {showPresetPicker && (() => {
+                const allPresets = loadPresets();
+                const nameOf = (id: string) => allPresets.find(item => item.id === id)?.name || "已删除的预设";
+                const inheritedLabel = presetInfo ? `${presetSourceText} · ${presetInfo.label}` : "系统预设";
+                const shadowed = presetInfo?.chain.shadowed ?? [];
+                return (
+                    <div className="fixed inset-0 z-[10040] flex items-end justify-center bg-black/45 sm:items-center" role="dialog" aria-modal="true" aria-label="聊天预设" onClick={() => setShowPresetPicker(false)}>
+                        <div className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-[var(--c-page-body-bg)] text-[var(--c-text)] shadow-2xl sm:rounded-2xl" onClick={event => event.stopPropagation()}>
+                            <div className="flex items-center justify-between px-5 pb-2 pt-4">
+                                <div className="font-bold text-[var(--c-text-title)]">聊天预设</div>
+                                <button type="button" className="modal-header-btn modal-header-btn-muted" aria-label="关闭" onClick={() => setShowPresetPicker(false)}><X size={18} /></button>
+                            </div>
+                            <div className="flex-1 overflow-y-auto px-4 pb-4">
+                                <div className="ts-11 opacity-60">
+                                    只管这一间聊天 · 优先级最高：设了它，角色 / 应用 / 全局的预设就不再读取
+                                </div>
+                                {shadowed.length > 0 && (
+                                    <div className="ts-11 mt-1" style={{ color: "var(--c-danger)" }}>
+                                        已覆盖{shadowed.map(level => `「${nameOf(level.presetId)}」`).join("、")}（不再读取）
+                                    </div>
+                                )}
+
+                                <div className="mt-3 flex flex-col gap-1.5">
+                                    <button
+                                        type="button"
+                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
+                                        style={{ background: session.presetId ? "transparent" : "color-mix(in srgb, var(--c-text) 6%, transparent)" }}
+                                        onClick={() => applySessionPreset(undefined)}
+                                    >
+                                        <span className="ts-13 font-semibold">跟随上级</span>
+                                        <span className="ts-11 opacity-55 truncate">{inheritedLabel}</span>
+                                    </button>
+                                    {allPresets.map(item => {
+                                        const report = summarizePresetTags(item, presetActiveTags);
+                                        const selected = session.presetId === item.id;
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
+                                                style={{ background: selected ? "color-mix(in srgb, var(--c-primary) 12%, transparent)" : "transparent" }}
+                                                onClick={() => applySessionPreset(item.id)}
+                                            >
+                                                <span className="ts-13 font-semibold truncate">{item.name || "未命名"}</span>
+                                                <span className="ts-10 shrink-0 rounded-md px-1.5 py-0.5" style={{ background: "color-mix(in srgb, var(--c-text) 8%, transparent)" }}>
+                                                    {item.builtIn ? "系统" : resolvePresetLayerMode(item) === "overlay" ? "叠加" : "整套"}
+                                                </span>
+                                                <span className="ml-auto ts-11 shrink-0 opacity-55">{report.active}/{report.total} 条可用</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {presetInfo && presetInfo.report.retaggable > 0 && presetInfo.chosen && !presetInfo.chosen.builtIn && (
+                                    <div className="mt-3 rounded-xl p-3" style={{ background: "color-mix(in srgb, var(--c-danger) 8%, transparent)" }}>
+                                        <div className="ts-12 font-semibold" style={{ color: "var(--c-danger)" }}>
+                                            {presetInfo.report.retaggable} 条对话条目语境不匹配
+                                        </div>
+                                        <div className="ts-11 mt-1 opacity-70">
+                                            它们的 tag 不是当前会话的语境（{presetActiveTags.join(" + ")}），发出去会被丢掉。
+                                        </div>
+                                        <button type="button" className="ui-btn ui-btn-primary mt-2 w-full" onClick={retagActivePreset}>
+                                            一键补齐为当前语境
+                                        </button>
+                                    </div>
+                                )}
+
+                                <div className="ts-10 mt-3 opacity-45">
+                                    预设清单来自「设置 → 预设管理」；应用级/角色级绑定仍在「配置绑定」里改。
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </PageShell>
     );
 }

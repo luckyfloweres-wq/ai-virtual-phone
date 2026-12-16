@@ -44,7 +44,7 @@ import { TransferTargetModal } from "./transfer-target-modal";
 import { GiftPickerModal } from "./gift-picker-modal";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { deleteWeixinCloudMessagesFromCloud, emitWeixinSyncToast, syncAllWeixinBotRuntimesToCloud } from "@/lib/weixin-cloud-sync";
-import { loadBindingConfig, loadRegexes, resolveActivePreset, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
+import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
 import { generateGroupChatCompletion, generateGroupOfflineChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
 import { appendChatOfflineTurn, deleteChatOfflineTurn, deleteChatOfflineTurnsFrom, extractThinkingTag, loadChatOfflineTurns, parseOfflineResponse, saveChatOfflineTurns, updateChatOfflineTurn, type ChatOfflineTurn } from "@/lib/chat-offline-storage";
 import { applyDisplayRegex, applyEditRegex } from "@/lib/llm-prompt-assembler";
@@ -67,7 +67,6 @@ import { kvGet, kvSet, kvRemove } from "@/lib/kv-db";
 import { creditWalletBalance, payWithWalletBalance } from "@/lib/wallet-storage";
 import { loadDeliveredShoppingGifts, type ShoppingGiftCandidate } from "@/lib/shopping-gift-utils";
 import { settleShoppingPaymentRequest } from "@/lib/shopping-payment-request";
-import { characterCheckoutUserCart, refundUserPaidCharacterOrder } from "@/lib/cart-exchange";
 import type { RegexConfig } from "@/lib/settings-types";
 import { MacroEngine } from "@/lib/macro-engine";
 import {
@@ -445,49 +444,6 @@ function cancelOfflineGenerationRun(sessionId: string): boolean {
     run.controller.abort();
     activeOfflineGenerationRuns.delete(sessionId);
     return true;
-}
-
-// ── 线下生成的可跨页面存活状态 ───────────────────────────────
-// 聊天页一卸载，组件里的输入和流式预览就没了，看起来像「一回桌面就停了」。
-// 这一轮的用户输入和预览正文同步留一份在模块级，回到聊天页据此恢复「生成中」，
-// 生成本身不依赖组件，跑完照样把这一轮写进库，再靠事件通知已挂载的页面刷新。
-export const OFFLINE_TURN_SAVED_EVENT = "chat-offline-turn-saved";
-export const OFFLINE_DRAFT_KEY_PREFIX = "ai_phone_chat_offline_draft_";
-
-type OfflineUiSnapshot = { userText: string; preview: string; startedAt: number };
-const offlineUiSnapshots = new Map<string, OfflineUiSnapshot>();
-
-/** 快照只在「请求还活着」时有意义，超过这个时长一律当作残留丢弃。 */
-const OFFLINE_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
-
-export function getOfflineUiSnapshot(sessionId: string): OfflineUiSnapshot | null {
-    return offlineUiSnapshots.get(sessionId) ?? null;
-}
-
-/**
- * 回到聊天页时判断这条快照还算不算数：
- * 必须同时满足「真的有 run 在跑」+「没过期」，否则就是上一条已结束的残留，直接删掉。
- */
-export function takeResumableOfflineSnapshot(sessionId: string): OfflineUiSnapshot | null {
-    const snapshot = offlineUiSnapshots.get(sessionId);
-    if (!snapshot) return null;
-    const alive = activeOfflineGenerationRuns.has(sessionId)
-        && Date.now() - snapshot.startedAt < OFFLINE_SNAPSHOT_TTL_MS;
-    if (!alive) {
-        offlineUiSnapshots.delete(sessionId);
-        return null;
-    }
-    return snapshot;
-}
-
-export function loadOfflineDraft(sessionId: string): string {
-    const raw = kvGet(OFFLINE_DRAFT_KEY_PREFIX + sessionId);
-    return typeof raw === "string" ? raw : "";
-}
-
-export function saveOfflineDraft(sessionId: string, text: string): void {
-    if (text && text.trim()) kvSet(OFFLINE_DRAFT_KEY_PREFIX + sessionId, text);
-    else kvRemove(OFFLINE_DRAFT_KEY_PREFIX + sessionId);
 }
 
 // ── Rich media reprocessing on mount ──────────────────────────
@@ -977,7 +933,6 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     onToggleEmojiPanel: () => void;
     onSendText: (text: string) => boolean;
     onStopGeneration: () => void;
-    onDraftChange?: (text: string) => void;
 }>(function OfflineTextInputBar({
     isOfflineGenerating,
     isSpectator,
@@ -989,7 +944,6 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
     onToggleEmojiPanel,
     onSendText,
     onStopGeneration,
-    onDraftChange,
 }, ref) {
     const [inputText, setInputText] = useState("");
     const inputTextRef = useRef("");
@@ -1026,7 +980,6 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
         clear: () => {
             inputTextRef.current = "";
             setInputText("");
-            onDraftChange?.("");
             resetTextareaHeight();
         },
         setText: setTextAndResize,
@@ -1046,7 +999,6 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
         if (!onSendText(trimmed)) return;
         inputTextRef.current = "";
         setInputText("");
-        onDraftChange?.("");
         resetTextareaHeight();
     };
 
@@ -1059,7 +1011,6 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
                 onChange={e => {
                     inputTextRef.current = e.target.value;
                     setInputText(e.target.value);
-                    onDraftChange?.(e.target.value);
                     e.target.style.height = "auto";
                     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
                 }}
@@ -1392,21 +1343,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const hasMoreRef = useRef(false);
     const offlineGenerationInputRef = useRef("");
     useEffect(() => () => { mountedRef.current = false; }, []);
-
-    // 线下这一轮在后台跑完（页面可能已卸载过）：回到/停在聊天页都刷新一次
-    useEffect(() => {
-        const onOfflineTurnSaved = (event: Event) => {
-            const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
-            if (detail?.sessionId && detail.sessionId !== session.id) return;
-            setOfflineTurns(loadChatOfflineTurns(session.id));
-            setOfflineStreamPreview(null);
-            setIsOfflineGenerating(false);
-            setPendingOfflineUserText("");
-            offlineGenerationInputRef.current = "";
-        };
-        window.addEventListener(OFFLINE_TURN_SAVED_EVENT, onOfflineTurnSaved);
-        return () => window.removeEventListener(OFFLINE_TURN_SAVED_EVENT, onOfflineTurnSaved);
-    }, [session.id]);
     useEffect(() => { visibleMessagesRef.current = messages; }, [messages]);
     useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
     useChatBottomReserve(
@@ -1667,8 +1603,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 会先在预览气泡里闪现（cleanStreamText 自身不猜配置型标签名，由这里统一传入）。
     const streamPreviewTagConfig = useMemo(() => {
         const bindings = loadBindingConfig();
-        const slot = resolveBinding(bindings, session.isGroup ? undefined : session.contactId, session.isGroup ? "group_chat" : "chat");
-        const preset = resolveActivePreset(slot.presetId);
+        const slot = resolveBinding(bindings, session.isGroup ? undefined : session.contactId, session.isGroup ? "group_chat" : "chat", session.presetId);
+        const preset = loadPresets().find(item => item.id === slot.presetId) || null;
         const withThoughtCompat = (tag: string): string[] => (tag === "thinking" ? ["thinking", "thought", "think"] : [tag]);
         return {
             online: preset?.online_thinking_enabled === true
@@ -1681,7 +1617,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 预设「剔除文本」：引擎最终会删，预览阶段同步删，避免闪现（字面量删除，成本极低）
             stripTexts: (preset?.strip_texts || []).filter(Boolean),
         };
-    }, [regexRevision, session.contactId, session.isGroup]);
+    }, [regexRevision, session.contactId, session.isGroup, session.presetId]);
 
     const displayRegexMacroEngine = useMemo(() => {
         const charName = session.isGroup
@@ -1813,16 +1749,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineTarget(null);
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
-        const offlineSnap = takeResumableOfflineSnapshot(session.id);
-        if (offlineSnap) {
-            offlineGenerationInputRef.current = offlineSnap.userText;
-            setPendingOfflineUserText(offlineSnap.userText);
-            setIsOfflineGenerating(true);
-            setOfflineStreamPreview(offlineSnap.preview ? { content: offlineSnap.preview, summary: "" } : null);
-        } else {
-            const draft = loadOfflineDraft(session.id);
-            if (draft) requestAnimationFrame(() => offlineTextInputRef.current?.restoreIfEmpty(draft));
-        }
 
         // Prewarm sticker cache for all relevant characters, then load messages
         const allMsgs = loadChatMessages(session.id);
@@ -2270,70 +2196,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             ...buildAssistantActionEditMeta(rawResponseText),
         });
         setMessages(prev => [...prev, sysMsg]);
-    };
-
-    // ── 他替我结账 / 他退还代付 ──
-    const pushShoppingGlassCard = (input: {
-        title: string;
-        subtitle: string;
-        body: string;
-        summary: string;
-        historyText: string;
-        height?: number;
-    }) => {
-        const card = pushChatMessage({
-            sessionId: session.id,
-            role: "assistant",
-            content: "",
-            mediaType: "app_card",
-            mediaData: {
-                appName: "Shopping",
-                appCardTitle: input.title,
-                appCardBody: input.body,
-                appCardSummary: input.summary,
-                appHistoryText: input.historyText,
-                appHistoryRole: "assistant",
-                appCardLayout: {
-                    appLabel: "Shopping",
-                    title: input.title,
-                    subtitle: input.subtitle,
-                    body: input.body,
-                    height: input.height ?? 240,
-                    glass: true,
-                    openDisabled: true,
-                },
-            } as ChatMessage["mediaData"],
-        });
-        setMessages(prev => [...prev, card]);
-    };
-
-    const handleCharacterCartCheckout = async (charN: string) => {
-        const result = await characterCheckoutUserCart({ characterId: session.contactId, characterName: charN });
-        if (!result.ok) return;
-        const lines = result.pickedItems
-            .map((item) => `${item.title}  ${item.priceLabel}`)
-            .join("\n");
-        pushShoppingGlassCard({
-            title: "替你结了",
-            subtitle: `${result.pickedItems.length} 件 · ${result.totalLabel}`,
-            body: lines,
-            summary: `${result.pickedItems.length} 件 · ${result.totalLabel}`,
-            historyText: `[替我结账:${result.totalLabel}]`,
-            height: Math.min(340, 150 + result.pickedItems.length * 26),
-        });
-    };
-
-    const handleCharacterPaymentRefund = async () => {
-        const result = await refundUserPaidCharacterOrder(session.contactId);
-        if (!result.ok) return;
-        pushShoppingGlassCard({
-            title: "钱退给你了",
-            subtitle: `退款 ¥${result.amount}`,
-            body: [result.summary, "已经退回你的账户"].filter(Boolean).join("\n"),
-            summary: `退款 ¥${result.amount}`,
-            historyText: `[退还代付:${result.amount}]`,
-            height: 190,
-        });
     };
 
     // ── 群聊红包/转账动作处理 ──
@@ -2853,8 +2715,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (!cancelled && !isOfflineGenerating) return;
         const pendingText = offlineGenerationInputRef.current || pendingOfflineUserText;
         offlineTextInputRef.current?.restoreIfEmpty(pendingText);
-        // 手动停止也要把快照清掉：取消时 run 已被删除，finally 里的 finish 会提前 return，删不到这里
-        offlineUiSnapshots.delete(session.id);
         setPendingOfflineUserText("");
         offlineGenerationInputRef.current = "";
         setIsOfflineGenerating(false);
@@ -2960,8 +2820,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             reasoningText?: string;
             /** 流式生成场景：用户已看过内容逐段长出，落库立即放出、跳过模拟打字节奏 */
             instantReveal?: boolean;
-            /** 非流式一次拿到整段回复：即使会话开了流式，也按节奏逐条放出 */
-            forceStagger?: boolean;
         } & GenerationRunGuard,
     ): Promise<{ hasVisible: boolean; stateValues: StateValue[]; triggerCall?: "voice" | "video"; hasDecline?: boolean }> => {
         throwIfGenerationStopped(options);
@@ -2990,16 +2848,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             throwIfGenerationStopped(options);
             if (p.mediaType === "voice_call") { triggerCall = "voice"; continue; }
             if (p.mediaType === "video_call") { triggerCall = "video"; continue; }
-            if (p.mediaType === "cart_checkout") {
-                throwIfGenerationStopped(options);
-                void handleCharacterCartCheckout(charN);
-                continue;
-            }
-            if (p.mediaType === "payment_refund") {
-                throwIfGenerationStopped(options);
-                void handleCharacterPaymentRefund();
-                continue;
-            }
             if (p.mediaType === "accept_red_packet" || p.mediaType === "decline_red_packet"
                 || p.mediaType === "accept_transfer" || p.mediaType === "decline_transfer"
                 || p.mediaType === "accept_payment_request" || p.mediaType === "decline_payment_request") {
@@ -3152,9 +3000,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         // Display messages one by one with staggered delays; update preview and notice with the same rhythm.
         // 流式预览已经按段展示过一遍时（instantReveal）直接全部放出，避免二次「重播」。
-        // 非流式一次收到的整段回复：即使会话开了流式（instantReveal），也按节奏逐条放出
-        const shouldStagger = messageDrafts.length > 1 && (options?.forceStagger === true || !options?.instantReveal);
-        if (!shouldStagger) {
+        if (messageDrafts.length <= 1 || options?.instantReveal) {
             messageDrafts.forEach(publishVisibleMessage);
         } else {
             publishVisibleMessage(messageDrafts[0]);
@@ -3385,7 +3231,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const isCurrentGeneration = () => isGenerationRunActive(session.id, generationRunId);
         const generationGuard: GenerationRunGuard = { signal: generationRun.controller.signal, isActive: isCurrentGeneration };
         let shouldRunDeclineReply = false;
-        let sawStreamDelta = false;
 
         isGeneratingRef.current = true;
         setIsGenerating(true);
@@ -3402,7 +3247,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             streamAccumRef.current += delta;
-                            sawStreamDelta = true;
                             // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                             if (streamParseFrameRef.current) return;
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3450,7 +3294,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         onStreamDelta: (delta) => {
                             if (!isCurrentGeneration()) return;
                             streamAccumRef.current += delta;
-                            sawStreamDelta = true;
                             // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                             if (streamParseFrameRef.current) return;
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3470,7 +3313,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                 );
                 if (!isCurrentGeneration()) return;
-                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
+                const result = await splitAndSaveAIMessages(flattenCompletionResult(cr), { ...generationGuard, reasoningText: capturedReasoning, instantReveal: isSessionStreamingEnabled(session, true) });
                 if (!isCurrentGeneration()) return;
                 scheduleFollowUp(session.id, 0, result.stateValues);
                 handleCallTrigger(result.triggerCall);
@@ -3734,7 +3577,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const isCurrentGeneration = () => isGenerationRunActive(session.id, generationRunId);
         const generationGuard: GenerationRunGuard = { signal: generationRun.controller.signal, isActive: isCurrentGeneration };
         let shouldRunDeclineReply = false;
-        let sawStreamDelta = false;
         isGeneratingRef.current = true;
         setIsGenerating(true);
         setPendingGenerate(false);
@@ -3752,7 +3594,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         streamAccumRef.current += delta;
-                        sawStreamDelta = true;
                         // 群聊全文解析较重：合并到 rAF 下一帧执行，避免一帧多段增量重复解析
                         if (streamParseFrameRef.current) return;
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3929,7 +3770,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     onStreamDelta: (delta) => {
                         if (!isCurrentGeneration()) return;
                         streamAccumRef.current += delta;
-                        sawStreamDelta = true;
                         // 预览更新合并到 rAF 下一帧：每帧最多一次全文净化+setState，避免高频增量卡顿
                         if (streamParseFrameRef.current) return;
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
@@ -3951,7 +3791,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         if (text.trim()) {
                             const reasoningText = pendingReasoning;
                             pendingReasoning = undefined;
-                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
+                            lastSendResult = await splitAndSaveAIMessages(text, { ...options, ...generationGuard, reasoningText, instantReveal: isSessionStreamingEnabled(session, true) });
                         }
                     },
                     onToolNotice: (notice) => {
@@ -3975,7 +3815,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         // bubbles. The native tool-call metadata then rides on a separate
                         // empty carrier message — mirroring the group-chat path above.
                         if (content.trim()) {
-                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) && sawStreamDelta, forceStagger: !sawStreamDelta });
+                            await splitAndSaveAIMessages(content, { ...generationGuard, reasoningText: reasoning, instantReveal: isSessionStreamingEnabled(session, true) });
                         }
                         if (!isCurrentGeneration()) return;
                         const carrier = pushChatMessage({
@@ -4327,8 +4167,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setIsOfflineGenerating(true);
         offlineStreamAccumRef.current = "";
         setOfflineStreamPreview(null);
-        offlineUiSnapshots.set(session.id, { userText: currentText, preview: "", startedAt: Date.now() });
-        saveOfflineDraft(session.id, "");
         const offlineRun = createOfflineGenerationRun(session.id);
         const offlineRunId = offlineRun.runId;
         const isCurrentOfflineRun = () => isOfflineGenerationRunActive(session.id, offlineRunId);
@@ -4356,8 +4194,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 .replace(/<[^>]+>/g, "")
                         ).trim();
                         setOfflineStreamPreview({ content: previewContent, summary: parsed.summary });
-                        const liveSnap = offlineUiSnapshots.get(session.id);
-                        if (liveSnap) liveSnap.preview = previewContent;
                     });
                 };
                 const result = session.isGroup
@@ -4385,8 +4221,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 showChatToast(`线下生成失败: ${error?.message || String(error)}`, 3000);
             } finally {
                 if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
-                // 这一轮已经结束（成功/失败都算），残留快照必须清掉，否则回到页面会假装还在生成
-                offlineUiSnapshots.delete(session.id);
                 setPendingOfflineUserText("");
                 offlineGenerationInputRef.current = "";
                 setIsOfflineGenerating(false);
@@ -4481,8 +4315,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setOfflineTurns(baseTurns);
         setPendingOfflineUserText(retryInput);
         offlineGenerationInputRef.current = retryInput;
-        offlineUiSnapshots.set(session.id, { userText: retryInput, preview: "", startedAt: Date.now() });
-        saveOfflineDraft(session.id, "");
         setIsOfflineGenerating(true);
         offlineStreamAccumRef.current = "";
         setOfflineStreamPreview(null);
@@ -4512,8 +4344,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             .replace(/<[^>]+>/g, "")
                     ).trim();
                     setOfflineStreamPreview({ content: previewContent, summary: parsed.summary });
-                    const retrySnap = offlineUiSnapshots.get(session.id);
-                    if (retrySnap) retrySnap.preview = previewContent;
                 });
             };
             const result = session.isGroup
@@ -4541,8 +4371,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             showChatToast(`线下重试失败: ${error?.message || String(error)}`, 3000);
         } finally {
             if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
-            offlineUiSnapshots.delete(session.id);
-            window.dispatchEvent(new CustomEvent(OFFLINE_TURN_SAVED_EVENT, { detail: { sessionId: session.id } }));
             setPendingOfflineUserText("");
             offlineGenerationInputRef.current = "";
             setIsOfflineGenerating(false);
@@ -6400,7 +6228,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <OfflineTextInputBar
                     key={session.id}
                     ref={offlineTextInputRef}
-                    onDraftChange={(text: string) => saveOfflineDraft(session.id, text)}
                     isOfflineGenerating={isOfflineGenerating}
                     isSpectator={!!session.isGroup && !!session.isSpectator}
                     pairPrivate={pairPrivate}
