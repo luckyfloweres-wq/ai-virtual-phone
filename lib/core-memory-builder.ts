@@ -53,6 +53,8 @@ export async function runCoreMemoryPipeline(
 
     const afterTimestamp = options?.force ? undefined : (getLastCoreSummarizedTimestamp(characterId) ?? undefined);
     const entries = allLongTermEntries
+        // Copilot 的产业剧情（可虚构）不参与核心记忆压缩，避免虚构内容固化成设定
+        .filter(entry => !(entry.metadata as Record<string, unknown> | undefined)?.financeStory)
         .filter(entry => !afterTimestamp || entry.createdAt > afterTimestamp)
         .map(entry => ({
             id: entry.id,

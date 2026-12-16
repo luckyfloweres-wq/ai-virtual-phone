@@ -20,6 +20,7 @@ export const CONTENT_APP_ACCENTS: Record<ContentAppId, string> = {
     cocreate: "#C8B58A",
     story: "#EC4899",
     game: "#3B82F6",
+    copilot: "#E8C37A",
     xiaohongshu: "#E11D48",
     dwelling: "#10B981",
     checkphone: "#6366F1",

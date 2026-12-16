@@ -73,6 +73,7 @@ import { loadAllTracks } from "./music-storage";
 import { getActiveAppTags } from "./content-tag-utils";
 import { isNeteaseConfigured, getUserPlaylists, getPlaylistTracks, checkLoginStatus, loadMusicApiConfig } from "./music-service";
 import { buildCalendarScheduleMarker, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
+import { buildFinancePromptBlock } from "./finance-prompt";
 import { getWeekStartIso } from "./calendar-utils";
 import { buildCharacterTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
@@ -1915,7 +1916,21 @@ export async function buildChatPromptMessages(
 
     const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
     const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
-    const scheduleSummary = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
+    const scheduleSummary = (() => {
+        const calendar = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
+        let financeBlock = "";
+        try {
+            const recentUserText = [...promptHistory].reverse()
+                .filter(m => m.role === "user")
+                .map(m => (typeof m.content === "string" ? m.content : ""))
+                .join("\n")
+                .slice(-600);
+            financeBlock = buildFinancePromptBlock(character.id, recentUserText);
+        } catch {
+            financeBlock = "";
+        }
+        return [calendar, financeBlock].filter(s => s && s.trim()).join("\n\n");
+    })();
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
     const musicOnlineHint = isNeteaseConfigured() ? "- 你可以推荐任何歌曲，系统会在线搜索并播放。不局限于用户本地音乐库。\n" : "\n";
     const pluginPrompt = await runChatPluginTransform("prompt.system", {
