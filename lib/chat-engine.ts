@@ -1829,7 +1829,7 @@ export async function buildChatPromptMessages(
 
     const resolvedAppId = options?.appId ?? "chat";
     const bindings = loadBindingConfig();
-    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId);
+    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId, session.presetId);
 
     if (!activeSlot.apiConfigId) {
         throw new ChatEngineError(`No API Configuration bound for ${character.name}. Please go to Settings -> Chat to assign one.`);

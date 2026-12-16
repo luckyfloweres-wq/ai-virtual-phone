@@ -1030,11 +1030,15 @@ export function setCharacterBinding(config: BindingConfig, binding: CharacterBin
 /**
  * Cascade resolution: global defaults → character defaults → app overrides.
  * undefined/empty fields mean "inherit from parent level".
+ *
+ * sessionPresetId：本会话自己选的预设（聊天信息里一键设定），只覆盖 presetId 一项，
+ * 其余字段（API/身份/世界书/正则）仍按原来的级联走。
  */
 export function resolveBinding(
     config: BindingConfig,
     characterId?: string,
-    appId?: string
+    appId?: string,
+    sessionPresetId?: string | null,
 ): BindingSlot {
     const global = config.globalDefaults;
 
@@ -1057,23 +1061,92 @@ export function resolveBinding(
         if (slot.regexIds && slot.regexIds.length > 0) resolved.regexIds = [...slot.regexIds];
     };
 
-    if (!characterId) return resolved;
-
-    // Apply character defaults
-    const charBinding = config.characterBindings.find(b => b.characterId === characterId);
-    if (charBinding) {
-        applySlot(charBinding.defaults);
-    }
+    // 没有角色 id（群聊/围观群）时不能提前返回：应用级（例如「应用 → 群聊」）必须照样生效
+    const charBinding = characterId
+        ? config.characterBindings.find(b => b.characterId === characterId)
+        : undefined;
+    if (charBinding) applySlot(charBinding.defaults);
 
     if (appId && config.appDefaults?.[appId]) {
         applySlot(config.appDefaults[appId]!);
     }
 
-    if (appId && charBinding?.appOverrides[appId]) {
+    if (appId && charBinding?.appOverrides?.[appId]) {
         applySlot(charBinding.appOverrides[appId]!);
     }
 
+    // 会话级最高：只压预设这一项
+    if (sessionPresetId) resolved.presetId = sessionPresetId;
+
     return resolved;
+}
+
+/** 预设这一项最终是从哪一层来的（给 UI 显示「为什么是它」）。 */
+export type PresetBindingSource = "session" | "char-app" | "app" | "character" | "global";
+
+export type PresetBindingChain = {
+    presetId?: string;
+    source: PresetBindingSource;
+    /** 有值但被更高优先级压住的层，按优先级从高到低 */
+    shadowed: Array<{ source: PresetBindingSource; presetId: string }>;
+};
+
+/**
+ * 逐层列出 presetId 的来源，返回命中的那一层与被压住的层。
+ * 顺序与 resolveBinding 完全一致：会话 → 角色×应用 → 应用 → 角色 → 全局。
+ */
+export function resolvePresetChain(
+    config: BindingConfig,
+    characterId?: string,
+    appId?: string,
+    sessionPresetId?: string | null,
+): PresetBindingChain {
+    const charBinding = characterId
+        ? config.characterBindings.find(b => b.characterId === characterId)
+        : undefined;
+    const levels: Array<{ source: PresetBindingSource; presetId?: string }> = [
+        { source: "session", presetId: sessionPresetId || undefined },
+        { source: "char-app", presetId: appId ? charBinding?.appOverrides?.[appId]?.presetId : undefined },
+        { source: "app", presetId: appId ? config.appDefaults?.[appId]?.presetId : undefined },
+        { source: "character", presetId: charBinding?.defaults?.presetId },
+        { source: "global", presetId: config.globalDefaults?.presetId },
+    ];
+    const hitIndex = levels.findIndex(level => Boolean(level.presetId));
+    if (hitIndex < 0) return { source: "global", shadowed: [] };
+    return {
+        presetId: levels[hitIndex].presetId,
+        source: levels[hitIndex].source,
+        shadowed: levels
+            .slice(hitIndex + 1)
+            .filter((level): level is { source: PresetBindingSource; presetId: string } => Boolean(level.presetId)),
+    };
+}
+
+export type ChatPresetResolution = {
+    preset: PresetConfig | null;
+    /** 命中的那一份（没合成前的），用来显示名字与 layerMode */
+    chosen: PresetConfig | null;
+    chain: PresetBindingChain;
+    /** 绑定里记着但已经找不到的 id（回退到系统预设时给出，UI 好提示） */
+    missingPresetId?: string;
+};
+
+/** 某个聊天会话真正要用的预设 + 来源链（线上/线下/群聊/围观都走这里）。 */
+export function resolveChatPreset(input: {
+    characterId?: string;
+    appId?: string;
+    sessionPresetId?: string | null;
+}): ChatPresetResolution {
+    const config = loadBindingConfig();
+    const chain = resolvePresetChain(config, input.characterId, input.appId, input.sessionPresetId);
+    const presets = loadPresets();
+    const chosen = chain.presetId ? presets.find(item => item.id === chain.presetId) ?? null : null;
+    return {
+        preset: resolveActivePreset(chain.presetId),
+        chosen,
+        chain,
+        missingPresetId: chain.presetId && !chosen ? chain.presetId : undefined,
+    };
 }
 
 /**

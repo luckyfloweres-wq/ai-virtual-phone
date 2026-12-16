@@ -203,3 +203,69 @@ export function describeActivePreset(
     if (resolvePresetLayerMode(chosen) === "replace") return `整套替换 · ${chosen.name || "自定义预设"}`;
     return `${systemLabel} + 你的「${chosen.name || "自定义预设"}」`;
 }
+
+// ─── 语境 tag 适配 ───────────────────────────────────────────
+// 组装器只收「条目 tags ⊆ 当前语境 tags」的条目（llm-prompt-assembler:755）。
+// 群聊的语境是 ["group_chat","text"]，单聊是 ["chat","text"]，
+// 所以给群聊选一份标着 chat 的预设时，绝大多数条目根本不会进提示词——
+// 面板要能提前算出「本会话可用几条」，并允许把对话类条目的 tag 一次性改到当前语境。
+
+/** 只改「对话类」条目的 tag，动态/朋友圈/共振/查手机这些专用条目不动。 */
+const DIALOGUE_SCOPE_TAGS = new Set(["chat", "group_chat"]);
+/** 带这些 tag 的条目是「模式专用」的（线下/视频/朋友圈/查手机），语境补齐不能碰，否则会改坏它们在原模式里的生效。 */
+const MODE_SPECIFIC_TAGS = new Set(["offline", "video", "moments", "post", "checkphone", "assets"]);
+
+export function promptMatchesTags(prompt: Pick<Prompt, "tags">, activeTags: string[]): boolean {
+    const tags = prompt.tags && prompt.tags.length > 0 ? prompt.tags : [];
+    if (tags.length === 0) return true; // 不打 tag = 全场景常驻
+    return tags.every(tag => activeTags.includes(tag));
+}
+
+export function isDialogueScopedPrompt(prompt: Pick<Prompt, "tags">): boolean {
+    const tags = prompt.tags ?? [];
+    if (tags.some(tag => MODE_SPECIFIC_TAGS.has(tag))) return false;
+    return tags.some(tag => DIALOGUE_SCOPE_TAGS.has(tag));
+}
+
+export type PresetTagReport = {
+    total: number;
+    /** 在本语境下会进提示词的条数 */
+    active: number;
+    /** 因 tag 不匹配被跳过、且属于对话类（可以一键补齐）的条数 */
+    retaggable: number;
+};
+
+export function summarizePresetTags(
+    preset: PresetConfig | null | undefined,
+    activeTags: string[],
+): PresetTagReport {
+    const prompts = preset?.prompts ?? [];
+    let active = 0;
+    let retaggable = 0;
+    for (const prompt of prompts) {
+        if (promptMatchesTags(prompt, activeTags)) {
+            active += 1;
+            continue;
+        }
+        if (isDialogueScopedPrompt(prompt)) retaggable += 1;
+    }
+    return { total: prompts.length, active, retaggable };
+}
+
+/** 把对话类条目的 tag 统一改成当前语境（其余条目原样保留）。返回新的 prompts，不改入参。 */
+export function retagDialoguePrompts(
+    preset: PresetConfig,
+    activeTags: string[],
+): { prompts: Prompt[]; changed: number } {
+    let changed = 0;
+    // 语境里的对话标识（群聊是 group_chat，单聊是 chat），补 tag 时只保留落在当前语境内的其它 tag
+    const dialogueTag = activeTags.includes("group_chat") ? "group_chat" : "chat";
+    const prompts = (preset.prompts ?? []).map(prompt => {
+        if (!isDialogueScopedPrompt(prompt)) return prompt;
+        if (promptMatchesTags(prompt, activeTags)) return prompt;
+        changed += 1;
+        const kept = (prompt.tags ?? []).filter(tag => !DIALOGUE_SCOPE_TAGS.has(tag) && activeTags.includes(tag));
+        return { ...prompt, tags: [dialogueTag, ...kept.filter(tag => tag !== dialogueTag)] };
+    });
+    return { prompts, changed };
+}

@@ -298,7 +298,7 @@ async function buildGroupChatPromptMessages(
     const participantIds = session.participantIds || [];
 
     const bindings = loadBindingConfig();
-    const activeSlot = resolveBinding(bindings, undefined, "group_chat");
+    const activeSlot = resolveBinding(bindings, undefined, "group_chat", session.presetId);
 
     const apiConfigs = loadApiConfigs();
     const boundConfigId = options?.apiConfigId || activeSlot.apiConfigId;

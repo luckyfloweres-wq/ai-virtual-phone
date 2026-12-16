@@ -66,6 +66,12 @@ export type ChatSession = {
      * 关掉就只调一次 API，那一轮没摘要（不进短期记忆的事件流）。按次计费的接口想省一半调用时关它。
      */
     offlineSummaryRetry?: boolean;
+    /**
+     * 本会话专用预设（单聊/群聊/围观群/线下共用这一份）。
+     * 有值时就压过「角色 / 应用 / 全局」的 presetId，优先级最高；
+     * 只覆盖预设，世界书、正则、API、身份仍按原级联走。空值 = 跟随上级。
+     */
+    presetId?: string;
     // Group chat fields
     isGroup?: boolean;
     groupName?: string;
