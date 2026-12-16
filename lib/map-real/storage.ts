@@ -214,6 +214,55 @@ export function clusterPoints(points: RealPoint[]): ClusteredPoint[] {
   return [...map.values()];
 }
 
+/** 给「实地」静态页（iframe）用的最小数据集：角色 + 全量日程 + 世界书 */
+export type BridgePayload = {
+  chars: { id: string; name: string; initial: string; home: string }[];
+  /** [charId, date, start, end, place, title] */
+  events: [string, string, string, string, string, string][];
+  books: string[];
+};
+
+export function buildBridgePayload(): BridgePayload {
+  const characters = loadCharacters();
+  const nameById = new Map(characters.map(c => [c.id, c.name]));
+  const plans = loadAllCalendarPlans();
+
+  const events: BridgePayload["events"] = [];
+  const placeCount = new Map<string, Map<string, number>>();
+  const seen = new Set<string>();
+
+  for (const plan of plans) {
+    if (plan.ownerType !== "character") continue;
+    for (const item of plan.items || []) {
+      const place = primaryPlace(item.location);
+      if (!place) continue;
+      const bucket = placeCount.get(plan.ownerId) ?? new Map<string, number>();
+      bucket.set(place, (bucket.get(place) ?? 0) + 1);
+      placeCount.set(plan.ownerId, bucket);
+      seen.add(plan.ownerId);
+      events.push([plan.ownerId, item.date, item.startTime, item.endTime, place, item.title || ""]);
+    }
+  }
+
+  const chars = [...seen].map(id => {
+    const name = nameById.get(id) ?? "未命名";
+    let home = "";
+    let best = 0;
+    placeCount.get(id)?.forEach((count, place) => {
+      if (count > best) {
+        best = count;
+        home = place;
+      }
+    });
+    return { id, name, initial: name.slice(0, 1), home };
+  });
+
+  chars.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN"));
+  events.sort((a, b) => (a[1] === b[1] ? a[2].localeCompare(b[2]) : a[1].localeCompare(b[1])));
+
+  return { chars, events, books: loadMountedBooks() };
+}
+
 export function loadMountedBooks(): string[] {
   if (typeof window === "undefined") return [];
   for (const key of WORLD_BOOK_KEYS) {
