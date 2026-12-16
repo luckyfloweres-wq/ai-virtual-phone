@@ -30,8 +30,6 @@ import { VnApp } from "@/components/vn/vn-app";
 import ReadingApp from "@/components/reading/reading-app";
 import MapApp from "@/components/map/map-app";
 import RealMapApp from "@/components/map-real/real-map-app";
-import { OPEN_MAP_EVENT, type OpenMapDetail } from "@/lib/map-real/static-tile";
-import type { MapFocus } from "@/components/map-real/real-map-app";
 import { DwellingApp } from "@/components/dwelling/dwelling-app";
 import { MascotFloat } from "@/components/mascot/mascot-float";
 import { MascotPreviewHost } from "@/components/mascot/mascot-preview-host";
@@ -1095,18 +1093,6 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [glassPaintPass, setGlassPaintPass] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
-  // 从聊天里的位置卡点进来 → 实地要定位到这个点
-  const [mapFocus, setMapFocus] = useState<MapFocus | null>(null);
-  useEffect(() => {
-    const onOpenMap = (ev: Event) => {
-      const detail = (ev as CustomEvent<OpenMapDetail>).detail;
-      if (!detail || typeof detail.lat !== "number" || typeof detail.lng !== "number") return;
-      setMapFocus(detail);
-      setActiveApp("realmap");
-    };
-    window.addEventListener(OPEN_MAP_EVENT, onOpenMap);
-    return () => window.removeEventListener(OPEN_MAP_EVENT, onOpenMap);
-  }, []);
   const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
   // 自定义 APP 桌面图标样式偏好（global = 忽略上传图标走全局效果）
   const [customAppIconStyles, setCustomAppIconStyles] = useState<Record<string, CustomAppIconStyle>>({});
@@ -4123,15 +4109,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
 
     if (activeApp === "realmap") {
-      return (
-        <RealMapApp
-          focus={mapFocus}
-          onClose={() => {
-            setMapFocus(null);
-            setActiveApp(null);
-          }}
-        />
-      );
+      return <RealMapApp onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "dwelling") {

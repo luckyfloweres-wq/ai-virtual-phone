@@ -11,7 +11,7 @@ import { CHAT_OPEN_SESSION_EVENT, dispatchOpenAddContact } from "@/lib/chat-noti
 import { ContactCardGenerateFlow } from "@/components/chat/contact-card-generate-flow";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { findStickerByName } from "@/lib/sticker-data";
-import { satelliteTileUrl, openMapAt } from "@/lib/map-real/static-tile";
+import { satelliteTileUrl } from "@/lib/map-real/static-tile";
 import { splitBilingualText } from "@/lib/bilingual-text";
 import { isInvisibleOrWhitespaceOnly } from "@/lib/rich-message-parser";
 import ReactMarkdown from "react-markdown";
@@ -1462,35 +1462,47 @@ function ImageBubble({
 
 function LocationBubble({ msg }: { msg: ChatMessage }) {
     const d = msg.mediaData;
+    const [peek, setPeek] = useState(false);
     const lat = typeof d?.lat === "number" ? d.lat : null;
     const lng = typeof d?.lng === "number" ? d.lng : null;
     const tile = lat != null && lng != null ? satelliteTileUrl(lat, lng, 15) : "";
     const name = d?.label || "位置";
     const addr = d?.addr || "";
     const openable = lat != null && lng != null;
+    const peekSrc =
+        openable
+            ? `/realmap?mode=point&lat=${lat}&lng=${lng}&name=${encodeURIComponent(name)}&addr=${encodeURIComponent(addr)}`
+            : "";
 
     return (
-        <div
-            className="chat-location-card"
-            role={openable ? "button" : undefined}
-            onClick={() => {
-                if (!openable) return;
-                openMapAt({ lat, lng, name, addr });
-            }}
-            style={{ cursor: openable ? "pointer" : "default" }}
-        >
-            <div className="chat-location-head">
-                <div className="chat-location-name">{name}</div>
-                {addr ? <div className="chat-location-addr">{addr}</div> : null}
-            </div>
+        <>
             <div
-                className="chat-location-map"
-                style={tile ? { backgroundImage: `url(${tile})` } : undefined}
+                className="chat-location-card"
+                role={openable ? "button" : undefined}
+                onClick={() => { if (openable) setPeek(true); }}
+                style={{ cursor: openable ? "pointer" : "default" }}
             >
-                {openable ? <span className="chat-location-pin" aria-hidden /> : <span className="chat-location-pin-emoji">📍</span>}
-                {openable ? <span className="chat-location-badge">实地</span> : null}
+                <div className="chat-location-head">
+                    <div className="chat-location-name">{name}</div>
+                    {addr ? <div className="chat-location-addr">{addr}</div> : null}
+                </div>
+                <div
+                    className="chat-location-map"
+                    style={tile ? { backgroundImage: `url(${tile})` } : undefined}
+                >
+                    {openable ? <span className="chat-location-pin" aria-hidden /> : <span className="chat-location-pin-emoji">📍</span>}
+                    {openable ? <span className="chat-location-badge">实地</span> : null}
+                </div>
             </div>
-        </div>
+            {peek ? (
+                <div className="loc-peek" role="dialog" aria-label={name}>
+                    <iframe className="loc-peek-frame" src={peekSrc} title={name} />
+                    <button type="button" className="loc-peek-close" onClick={() => setPeek(false)}>
+                        ‹ 关闭
+                    </button>
+                </div>
+            ) : null}
+        </>
     );
 }
 
