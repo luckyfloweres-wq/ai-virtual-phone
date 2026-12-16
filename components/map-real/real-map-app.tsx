@@ -5,6 +5,14 @@ import type * as LeafletTypes from "leaflet";
 import "leaflet/dist/leaflet.css";
 
 import { MAP_CITIES, cityOf, gcj2wgs, wgs2gcj, type MapCityKey } from "@/lib/map-real/geo";
+import {
+  CITY_LABEL,
+  MAX_QUICK_PLACES,
+  loadQuickPlaces,
+  newPlaceId,
+  saveQuickPlaces,
+  type QuickPlace,
+} from "@/lib/map-real/quick-places";
 import { ACC_LABEL } from "@/lib/map-real/place-rules";
 import {
   buildDataset,
@@ -24,7 +32,7 @@ const TMAX = 23 * 60 + 30;
 const AMAP_KEY_STORAGE = "map_amap_key";
 const BOOKS_STORAGE = "map_books_list";
 
-type Panel = "none" | "calendar" | "books" | "settings" | "search";
+type Panel = "none" | "calendar" | "books" | "settings" | "search" | "places";
 
 const BASE_OPTIONS: { key: BaseKey; label: string }[] = [
   { key: "sat", label: "卫星" },
@@ -69,6 +77,10 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
     typeof window === "undefined" ? "" : localStorage.getItem(AMAP_KEY_STORAGE) ?? "",
   );
   const [city, setCity] = useState<MapCityKey>("hk");
+  const [places, setPlaces] = useState<QuickPlace[]>(() => loadQuickPlaces());
+  const [placeId, setPlaceId] = useState<string>("hk");
+  const [newPlaceName, setNewPlaceName] = useState("");
+  const [placeFocus, setPlaceFocus] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("none");
   const [sheet, setSheet] = useState<ClusteredPoint | null>(null);
   const [includeIdle, setIncludeIdle] = useState(false);
@@ -222,13 +234,42 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
     baseRef.current = layer;
   }, [leaflet, baseKey, amapKey]);
 
-  // ---------- 城市切换 ----------
-  useEffect(() => {
-    if (!mapRef.current) return;
-    const info = MAP_CITIES[city];
-    const [lat, lng] = proj(info.center[0], info.center[1]);
-    mapRef.current.setView([lat, lng], info.zoom, { animate: true });
-  }, [city, proj]);
+  // ---------- 快捷地点：飞过去 ----------
+  const flyToPlace = useCallback(
+    (place: QuickPlace) => {
+      if (!mapRef.current) return;
+      const [lat, lng] = proj(place.lat, place.lng);
+      mapRef.current.flyTo([lat, lng], place.zoom || 14, { animate: true, duration: 0.8 });
+      setPlaceId(place.id);
+      setCity(cityOf(place.lat, place.lng));
+      setSheet(null);
+      setPanel("none");
+    },
+    [proj],
+  );
+
+  const updatePlaces = useCallback((next: QuickPlace[]) => {
+    const list = next.slice(0, MAX_QUICK_PLACES);
+    setPlaces(list);
+    saveQuickPlaces(list);
+  }, []);
+
+  const addPlaceFromView = useCallback(() => {
+    if (!mapRef.current || places.length >= MAX_QUICK_PLACES) return;
+    const center = mapRef.current.getCenter();
+    const [wlat, wlng] = unproj(center.lat, center.lng);
+    const label = newPlaceName.trim() || `地点 ${places.length + 1}`;
+    const place: QuickPlace = {
+      id: newPlaceId(),
+      label: label.slice(0, 10),
+      lat: wlat,
+      lng: wlng,
+      zoom: Math.round(mapRef.current.getZoom() * 10) / 10,
+    };
+    updatePlaces([...places, place]);
+    setNewPlaceName("");
+    setPlaceFocus(place.id);
+  }, [places, newPlaceName, updatePlaces, unproj]);
 
   // ---------- 角色点 ----------
   useEffect(() => {
@@ -400,15 +441,30 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
         </button>
         <div className="rm-title">实地</div>
         <div className="rm-cities">
-          {(Object.keys(MAP_CITIES) as MapCityKey[]).map(key => (
+          {places.map(place => (
             <button
-              key={key}
-              className={`rm-chip ${city === key ? "is-on" : ""}`}
-              onClick={() => setCity(key)}
+              key={place.id}
+              className={`rm-chip ${placeId === place.id ? "is-on" : ""}`}
+              onClick={() => flyToPlace(place)}
+              onContextMenu={e => {
+                e.preventDefault();
+                setPlaceFocus(place.id);
+                setPanel("places");
+              }}
             >
-              {MAP_CITIES[key].name}
+              {place.label}
             </button>
           ))}
+          <button
+            className="rm-chip rm-chip-add"
+            onClick={() => {
+              setPlaceFocus(null);
+              setPanel(panel === "places" ? "none" : "places");
+            }}
+            aria-label="快捷地点"
+          >
+            ＋
+          </button>
         </div>
       </div>
 
@@ -420,6 +476,9 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
           className="rm-icon-btn"
           onClick={() => {
             setPanel("none");
+            if (!mapRef.current) return;
+            const [lat, lng] = proj(me.lat, me.lng);
+            mapRef.current.flyTo([lat, lng], 16, { animate: true });
             setCity(cityOf(me.lat, me.lng));
           }}
           aria-label="回到我"
@@ -496,6 +555,75 @@ export default function RealMapApp({ onClose }: { onClose: () => void }) {
             ))}
           </div>
           <div className="rm-panel-note">选哪天，就把那天所在周（周一–周日）排在时间轴上。</div>
+        </div>
+      )}
+
+      {panel === "places" && (
+        <div className="rm-panel rm-places">
+          <div className="rm-panel-title">
+            快捷地点 <span className="rm-places-count">{places.length} / {MAX_QUICK_PLACES}</span>
+          </div>
+          <div className="rm-panel-note">点顶上的胶囊就是飞到这里；改名、搬位置、删掉都在这里。</div>
+          <div className="rm-place-list">
+            {places.map(place => (
+              <div className="rm-row rm-place-row" key={place.id}>
+                <input
+                  className="rm-input rm-place-name"
+                  value={place.label}
+                  maxLength={10}
+                  onChange={e => {
+                    const label = e.target.value;
+                    updatePlaces(places.map(p => (p.id === place.id ? { ...p, label } : p)));
+                    if (place.label) setPlaceFocus(place.id);
+                  }}
+                  onBlur={() => {
+                    if (!place.label.trim()) {
+                      updatePlaces(places.map(p => (p.id === place.id ? { ...p, label: CITY_LABEL[cityOf(p.lat, p.lng)] } : p)));
+                    }
+                  }}
+                />
+                <button className="rm-mini" onClick={() => flyToPlace(place)}>去</button>
+                <button
+                  className="rm-mini"
+                  onClick={() => {
+                    if (!mapRef.current) return;
+                    const center = mapRef.current.getCenter();
+                    const [wlat, wlng] = unproj(center.lat, center.lng);
+                    const zoom = Math.round(mapRef.current.getZoom() * 10) / 10;
+                    updatePlaces(places.map(p => (p.id === place.id ? { ...p, lat: wlat, lng: wlng, zoom } : p)));
+                  }}
+                >
+                  改到当前视图
+                </button>
+                <button
+                  className="rm-mini rm-danger"
+                  disabled={places.length <= 1}
+                  onClick={() => {
+                    const next = places.filter(p => p.id !== place.id);
+                    updatePlaces(next);
+                    if (placeId === place.id && next[0]) setPlaceId(next[0].id);
+                  }}
+                >
+                  删
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="rm-row">
+            <input
+              className="rm-input"
+              placeholder="新快捷地点名，如 中环 / 家 / 学校"
+              value={newPlaceName}
+              onChange={e => setNewPlaceName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") addPlaceFromView();
+              }}
+            />
+            <button className="rm-mini" onClick={addPlaceFromView} disabled={places.length >= MAX_QUICK_PLACES}>
+              存当前视图
+            </button>
+          </div>
+          {placeFocus && <div className="rm-panel-note">正在编辑：{places.find(p => p.id === placeFocus)?.label ?? ""}</div>}
         </div>
       )}
 
@@ -735,7 +863,16 @@ const CSS_TEXT = `
 .rm-topbar{position:absolute;top:44px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:0 14px;z-index:600;pointer-events:none}
 .rm-topbar>*{pointer-events:auto}
 .rm-title{position:absolute;left:50%;top:6px;transform:translateX(-50%);font-size:15px;letter-spacing:.24em;color:rgba(255,255,255,.86)}
-.rm-cities{display:flex;gap:6px}
+.rm-cities{display:flex;gap:6px;max-width:56vw;overflow-x:auto;scrollbar-width:none}
+.rm-cities::-webkit-scrollbar{display:none}
+.rm-chip{flex:0 0 auto;white-space:nowrap}
+.rm-chip-add{padding:5px 10px;color:rgba(255,255,255,.62);border-style:dashed}
+.rm-places{top:150px;bottom:252px;overflow:auto}
+.rm-places-count{font-size:10px;color:rgba(255,255,255,.4);margin-left:6px}
+.rm-place-list{display:flex;flex-direction:column;gap:6px;margin:8px 0;max-height:38vh;overflow-y:auto}
+.rm-place-row{gap:5px}
+.rm-place-name{flex:1 1 80px;min-width:64px}
+.rm-danger{color:#f0a9a9;border-color:rgba(240,169,169,.32)}
 .rm-chip{background:rgba(20,26,34,.62);border:1px solid rgba(255,255,255,.12);color:rgba(255,255,255,.72);border-radius:999px;padding:5px 11px;font-size:12px;backdrop-filter:blur(14px)}
 .rm-chip.is-on{background:rgba(255,255,255,.9);color:#10161d;border-color:transparent}
 .rm-icon-btn{width:38px;height:38px;border-radius:13px;background:rgba(20,26,34,.62);border:1px solid rgba(255,255,255,.12);color:rgba(255,255,255,.85);font-size:17px;line-height:1;backdrop-filter:blur(14px);display:flex;align-items:center;justify-content:center}
