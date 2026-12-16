@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
 
         webView.addJavascriptInterface(ShellBridge(), "AndroidShell")
+        // 现实桥：真机信号上行 + 设备动作下行（网页侧 window.RealityBridge）
+        webView.addJavascriptInterface(RealityBridge(applicationContext), RealityBridge.JS_NAME)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

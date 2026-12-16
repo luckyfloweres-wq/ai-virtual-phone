@@ -9,6 +9,11 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             runCatching { PushService.start(context) }
+            // 重启后闹钟会被系统清空：补一条开机信号，并把定时规则重新排上
+            runCatching {
+                RealityStore.enqueueSignal(context, "开机", "手机刚开机")
+                RealityAlarms.rescheduleAll(context, null)
+            }
         }
     }
 }
