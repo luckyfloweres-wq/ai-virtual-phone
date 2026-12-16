@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useContext, useCallback, useMemo } from "react";
-import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace, CheckSquare, Check, Filter, MoreHorizontal } from "lucide-react";
+import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace, CheckSquare, Check, Filter, MoreHorizontal, Lock, Unlock } from "lucide-react";
 import {
     loadPresets,
     savePresets,
@@ -11,6 +11,8 @@ import {
     UNSUPPORTED_IMPORT_FORMAT,
 } from "@/lib/settings-storage";
 import type { GenerationParameterKey, PresetConfig, Prompt, PromptOrderEntry } from "@/lib/settings-types";
+import { describePresetMerge, isPresetLocked, resolvePresetLayerMode } from "@/lib/preset-layers";
+import { convertTavernPreset, describeTavernConversion, isTavernPreset } from "@/lib/preset-import-tavern";
 import {
     GENERATION_PARAMETER_KEYS,
     resolveEnabledGenerationParameters,
@@ -711,7 +713,17 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
     }, [addPreset, setSubpageRightAction, viewMode]);
 
     const updatePreset = (id: string, updates: Partial<PresetConfig>) => {
-        persist(presets.map(p => p.id === id ? { ...p, ...updates, updatedAt: Date.now() } : p));
+        const now = Date.now();
+        // 只切换只读锁不算「改过」，避免升级时白白保留旧版本
+        const touchedContent = Object.keys(updates).some(key => key !== "locked");
+        persist(presets.map(p => p.id === id
+            ? {
+                ...p,
+                ...updates,
+                updatedAt: now,
+                ...(p.builtIn && touchedContent ? { editedAt: now, pendingBuiltinAdditions: undefined } : {}),
+            }
+            : p));
     };
 
     const toggleGenerationParameter = (preset: PresetConfig, key: GenerationParameterKey) => {
@@ -1086,9 +1098,25 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
             try {
                 const text = event.target?.result as string;
                 const fallbackName = file.name.replace(/\.json$/i, '');
-                const parsed = parsePresetFromJson(text, fallbackName);
+                // 酒馆预设：先预处理成 float 形状，再走同一套导入（正则与 extensions 不导入）
+                let presetText = text;
+                let tavernSummary: string | null = null;
+                try {
+                    const raw = JSON.parse(text);
+                    if (isTavernPreset(raw)) {
+                        const converted = convertTavernPreset(text, fallbackName);
+                        if (converted) {
+                            presetText = JSON.stringify(converted.preset);
+                            tavernSummary = describeTavernConversion(converted.report);
+                        }
+                    }
+                } catch {
+                    // 不是合法 JSON 时交给下面的解析器给统一报错
+                }
+                const parsed = parsePresetFromJson(presetText, fallbackName);
                 if (parsed) {
                     persist([parsed, ...presets]);
+                    if (tavernSummary) setImportError(`酒馆预设已转换导入（整套替换）· ${tavernSummary}`);
                 } else {
                     setImportError("无法解析预设文件，格式不正确。");
                 }
@@ -1112,6 +1140,52 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         const { downloadFile } = await import("@/lib/download-utils");
         const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
         await downloadFile(blob, `${preset.name || "preset"}.json`);
+    };
+
+    const builtinPresets = useMemo(() => presets.filter(preset => preset.builtIn), [presets]);
+    const customPresets = useMemo(() => presets.filter(preset => !preset.builtIn), [presets]);
+
+    const renderPresetCard = (preset: PresetConfig) => {
+        const locked = isPresetLocked(preset);
+        const layerMode = resolvePresetLayerMode(preset);
+        const pendingCount = preset.pendingBuiltinAdditions?.length ?? 0;
+        return (
+            <div
+                key={preset.id}
+                className="ui-config-card min-w-0 cursor-pointer"
+                style={{ minHeight: "84px", padding: "16px", justifyContent: "space-between" }}
+                role="button"
+                tabIndex={0}
+                aria-label={`编辑 ${preset.name || "预设"}`}
+                onClick={() => { setEditingId(preset.id); setViewMode("detail"); }}
+                onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setEditingId(preset.id);
+                        setViewMode("detail");
+                    }
+                }}
+            >
+                <div className="min-w-0 flex flex-col gap-1.5">
+                    <div className="min-w-0 flex items-center gap-[6px]">
+                        <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{preset.name}</span>
+                        {preset.builtIn && (
+                            <span className="ui-badge shrink-0" data-variant="success">常驻</span>
+                        )}
+                        {locked && <Lock size={13} className="shrink-0" style={{ opacity: 0.45 }} />}
+                        {!preset.builtIn && (
+                            <span className="ui-badge shrink-0">{layerMode === "overlay" ? "叠加" : "替换"}</span>
+                        )}
+                    </div>
+                    <span className="menu-desc truncate">{preset.description || `包含 ${preset.prompts?.length || 0} 个设定条目`}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                    <span className="menu-desc ts-12">{pendingCount > 0 ? `新增 ${pendingCount} 条` : `条目 ${preset.prompts?.length || 0}`}</span>
+                    <ChevronLeft size={16} style={{ transform: "rotate(180deg)", opacity: 0.4 }} />
+                </div>
+            </div>
+        );
     };
 
     if (!isLoaded) return null; // loading state
@@ -1142,40 +1216,25 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                             </div>
                         </div>
                     ) : (
-                        <div className="flex flex-col gap-3">
-                            {presets.map(preset => (
-                                <div
-                                    key={preset.id}
-                                    className="ui-config-card min-w-0 cursor-pointer"
-                                    style={{ minHeight: "84px", padding: "16px", justifyContent: "space-between" }}
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`编辑 ${preset.name || "预设"}`}
-                                    onClick={() => { setEditingId(preset.id); setViewMode("detail"); }}
-                                    onKeyDown={(event) => {
-                                        if (event.target !== event.currentTarget) return;
-                                        if (event.key === "Enter" || event.key === " ") {
-                                            event.preventDefault();
-                                            setEditingId(preset.id);
-                                            setViewMode("detail");
-                                        }
-                                    }}
-                                >
-                                    <div className="min-w-0 flex flex-col gap-1.5">
-                                        <div className="min-w-0 flex items-center gap-[6px]">
-                                            <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{preset.name}</span>
-                                            {preset.builtIn && (
-                                                <span className="ui-badge shrink-0" data-variant="success">内置</span>
-                                            )}
-                                        </div>
-                                        <span className="menu-desc truncate">{preset.description || `包含 ${preset.prompts?.length || 0} 个设定条目`}</span>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="menu-desc ts-12">条目 {preset.prompts?.length || 0}</span>
-                                        <ChevronLeft size={16} style={{ transform: "rotate(180deg)", opacity: 0.4 }} />
-                                    </div>
+                        <div className="flex flex-col gap-6">
+                            <div className="flex flex-col gap-2">
+                                <div className="mx-2 flex items-baseline justify-between gap-2">
+                                    <span className="menu-label font-semibold">系统 · 应用预设</span>
+                                    <span className="menu-desc ts-12">常驻生效</span>
                                 </div>
-                            ))}
+                                <div className="flex flex-col gap-3">{builtinPresets.map(renderPresetCard)}</div>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <div className="mx-2 flex items-baseline justify-between gap-2">
+                                    <span className="menu-label font-semibold">我的预设</span>
+                                    <span className="menu-desc ts-12">选中后叠加或整套替换</span>
+                                </div>
+                                {customPresets.length > 0 ? (
+                                    <div className="flex flex-col gap-3">{customPresets.map(renderPresetCard)}</div>
+                                ) : (
+                                    <span className="menu-desc mx-2">还没有自定义预设，新建或导入一个。</span>
+                                )}
+                            </div>
                         </div>
                     )}
                 </>
@@ -1184,9 +1243,63 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                     {presets.map(preset => {
                         if (preset.id !== editingId) return null;
                         const enabledGenerationParameters = resolveEnabledGenerationParameters(preset);
+                        const lockedNow = isPresetLocked(preset);
+                        const layerModeNow = resolvePresetLayerMode(preset);
+                        const mergeReport = !preset.builtIn && layerModeNow === "overlay"
+                            ? describePresetMerge(presets.find(item => item.builtIn), preset)
+                            : null;
                         return (
-                            <div key={preset.id} className="flex flex-col gap-4 pb-[24px]">
-                                <div className="flex justify-center gap-2">
+                            <div key={preset.id} className={lockedNow ? "preset-locked flex flex-col gap-4 pb-[24px]" : "flex flex-col gap-4 pb-[24px]"}>
+                                {lockedNow && (
+                                    <style>{`.preset-locked > *:not(.preset-lock-bar):not(.preset-action-bar):not(style){pointer-events:none}`}</style>
+                                )}
+                                {preset.builtIn && (
+                                    <div className="preset-lock-bar mx-2 flex items-center justify-between gap-3 rounded-[16px] border border-black/10 bg-white/70 px-3 py-2">
+                                        <div className="min-w-0 flex flex-col">
+                                            <span className="menu-label ts-13 font-semibold">{lockedNow ? "系统预设 · 只读" : "系统预设 · 已解锁"}</span>
+                                            <span className="menu-desc ts-12">{lockedNow ? "解锁后才能改条目与顺序；升级时你的改动会保留" : "改完记得锁回去，避免误触"}</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => updatePreset(preset.id, { locked: lockedNow ? false : true, editedAt: Date.now() })}
+                                            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[18px] border border-black/10 bg-white px-3 text-xs font-bold text-gray-800 shadow-sm transition-all hover:bg-gray-50 active:scale-95"
+                                        >
+                                            {lockedNow ? <Unlock size={14} strokeWidth={1.8} /> : <Lock size={14} strokeWidth={1.8} />}
+                                            <span>{lockedNow ? "解锁编辑" : "锁回只读"}</span>
+                                        </button>
+                                    </div>
+                                )}
+                                {!preset.builtIn && (
+                                    <div className="mx-2 flex flex-col gap-2 rounded-[16px] border border-black/10 bg-white/70 px-3 py-2">
+                                        <div className="flex items-center justify-between gap-3">
+                                            <span className="menu-label ts-13 font-semibold">与系统预设的关系</span>
+                                            <div className="flex gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updatePreset(preset.id, { layerMode: "overlay" })}
+                                                    className={`inline-flex h-8 items-center justify-center rounded-[16px] px-3 text-xs font-bold transition-all ${layerModeNow === "overlay" ? "bg-black text-white" : "border border-black/10 bg-white text-gray-800"}`}
+                                                >
+                                                    叠加
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => updatePreset(preset.id, { layerMode: "replace" })}
+                                                    className={`inline-flex h-8 items-center justify-center rounded-[16px] px-3 text-xs font-bold transition-all ${layerModeNow === "replace" ? "bg-black text-white" : "border border-black/10 bg-white text-gray-800"}`}
+                                                >
+                                                    整套替换
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <span className="menu-desc ts-12">
+                                            {layerModeNow === "overlay"
+                                                ? (mergeReport
+                                                    ? `系统层常驻 · 覆写 ${mergeReport.overridden.length} 条 · 追加 ${mergeReport.appended.length} 条 · 忽略底座 ${mergeReport.ignored.length} 条`
+                                                    : "系统层常驻，这里只写要覆写或追加的内容")
+                                                : "不使用系统层，本预设自带全部条目（从酒馆导入的预设用这个）"}
+                                        </span>
+                                    </div>
+                                )}
+                                <div className="preset-action-bar flex justify-center gap-2">
                                     <button
                                         type="button"
                                         onClick={() => duplicatePreset(preset)}
