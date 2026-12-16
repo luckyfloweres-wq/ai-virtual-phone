@@ -119,6 +119,26 @@ const RICH_PATTERNS: {
         }),
     },
     {
+        // [替我结账] / [替我结账:cart_1]：他翻我的购物车，挑几件替我付掉
+        regex: new RegExp(`\\[替我结账(?:${C}([^\\]]*))?\\]`),
+        build: (m) => ({
+            content: "",
+            mediaType: "cart_checkout" as const,
+            mediaData: {
+                label: (m[1] || "").trim() || "替我结账",
+            },
+        }),
+    },
+    {
+        // [退还代付]：他把我付过的钱退回来
+        regex: new RegExp(`\\[退还代付(?:${C}([^\\]]*))?\\]`),
+        build: () => ({
+            content: "",
+            mediaType: "payment_refund" as const,
+            mediaData: { label: "退还代付" },
+        }),
+    },
+    {
         // 群聊赠礼：[礼物:商品名:收礼人]，兼容旧格式：[礼物:商品名:送给收礼人]
         regex: new RegExp(`\\[礼物${C}([^\\]：:]+)${C}(?:送给)?([^\\]]+)\\]`),
         build: (m) => {

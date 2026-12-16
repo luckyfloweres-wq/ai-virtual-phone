@@ -232,6 +232,8 @@ export type CheckPhoneAssetAccount = {
   balance: string;
   note: string;
   accentLabel: CheckPhoneAssetAccentLabel;
+  /** 币种（CNY/HKD/USD…），缺省按 CNY 处理 */
+  currency?: string;
 };
 
 export type CheckPhoneAssetActivity = {
@@ -311,7 +313,7 @@ export type CheckPhoneShoppingOrder = {
   paymentCardLabel?: string;
   paymentTransactionId?: string;
   paidAt?: string;
-  paymentStatus?: "paid_by_user" | "payment_requested" | "paid_by_character" | "payment_declined" | "payment_canceled";
+  paymentStatus?: "paid_by_user" | "payment_requested" | "paid_by_character" | "payment_declined" | "payment_canceled" | "refunded" | "gift_to_user";
   paymentRequestId?: string;
   payerCharacterId?: string;
   payerCharacterName?: string;

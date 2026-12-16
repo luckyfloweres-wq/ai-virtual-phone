@@ -109,6 +109,8 @@ export type ChatMessage = {
         | "music" | "music_share" | "music_notify" | "music_not_found"
         | "xiaohongshu_note_share"
         | "gift"
+        | "cart_checkout"
+        | "payment_refund"
         | "contact_card"
         | "app_card"
         | "tool_notice"

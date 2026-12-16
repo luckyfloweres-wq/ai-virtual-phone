@@ -4,6 +4,7 @@ import { createSseJsonParser } from "./sse-json";
 import { maybeAppendShortcutCapability } from "./offline-shortcut-capability";
 import { loadCharacters } from "./character-storage";
 import { isPairPrivateSession, buildPairPrivatePromptFragment } from "./pair-private-chat";
+import { buildCartActionPromptFragment } from "./cart-exchange";
 import { buildScreenEffectPromptHint } from "./chat-screen-effects";
 import { emitChatPluginEvent, runChatPluginTransform } from "./chat-plugin-hooks";
 import { buildChatPluginPromptFragments } from "./chat-plugin-storage";
@@ -2040,6 +2041,10 @@ export async function buildChatPromptMessages(
             .map(id => loadCharacters().find(c => c.id === id)?.name || "")
             .filter(Boolean);
         llmMessages.push({ role: "system", content: buildPairPrivatePromptFragment(pairNames) });
+    }
+    // 购物车动作（替她结账 / 退还代付）的用法说明，线下模式与群聊不塞。
+    if (!isOfflineMode && !session.isGroup) {
+        llmMessages.push({ role: "system", content: buildCartActionPromptFragment() });
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, historyForPrompt);
 
