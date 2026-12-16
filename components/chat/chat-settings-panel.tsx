@@ -934,8 +934,8 @@ export function ChatSettingsPanel({
                             <span className="menu-label">聊天预设</span>
                             <span className="menu-desc">{activePresetLabel}</span>
                             {presetInfo && presetInfo.report.retaggable > 0 && (
-                                <span className="menu-desc" style={{ color: "var(--c-danger)" }}>
-                                    另有 {presetInfo.report.retaggable} 条因语境不匹配被跳过
+                                <span className="menu-desc" style={{ color: presetInfo.chosen && !presetInfo.chosen.builtIn ? "var(--c-danger)" : undefined }}>
+                                    另有 {presetInfo.report.retaggable} 条属于其它语境
                                 </span>
                             )}
                         </div>
