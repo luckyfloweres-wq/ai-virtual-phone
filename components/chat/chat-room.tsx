@@ -457,8 +457,27 @@ export const OFFLINE_DRAFT_KEY_PREFIX = "ai_phone_chat_offline_draft_";
 type OfflineUiSnapshot = { userText: string; preview: string; startedAt: number };
 const offlineUiSnapshots = new Map<string, OfflineUiSnapshot>();
 
+/** 快照只在「请求还活着」时有意义，超过这个时长一律当作残留丢弃。 */
+const OFFLINE_SNAPSHOT_TTL_MS = 10 * 60 * 1000;
+
 export function getOfflineUiSnapshot(sessionId: string): OfflineUiSnapshot | null {
     return offlineUiSnapshots.get(sessionId) ?? null;
+}
+
+/**
+ * 回到聊天页时判断这条快照还算不算数：
+ * 必须同时满足「真的有 run 在跑」+「没过期」，否则就是上一条已结束的残留，直接删掉。
+ */
+export function takeResumableOfflineSnapshot(sessionId: string): OfflineUiSnapshot | null {
+    const snapshot = offlineUiSnapshots.get(sessionId);
+    if (!snapshot) return null;
+    const alive = activeOfflineGenerationRuns.has(sessionId)
+        && Date.now() - snapshot.startedAt < OFFLINE_SNAPSHOT_TTL_MS;
+    if (!alive) {
+        offlineUiSnapshots.delete(sessionId);
+        return null;
+    }
+    return snapshot;
 }
 
 export function loadOfflineDraft(sessionId: string): string {
@@ -1794,7 +1813,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setEditingOfflineTarget(null);
         setEditingOfflineContent("");
         setOfflineTurns(loadChatOfflineTurns(session.id));
-        const offlineSnap = getOfflineUiSnapshot(session.id);
+        const offlineSnap = takeResumableOfflineSnapshot(session.id);
         if (offlineSnap) {
             offlineGenerationInputRef.current = offlineSnap.userText;
             setPendingOfflineUserText(offlineSnap.userText);
@@ -2834,6 +2853,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (!cancelled && !isOfflineGenerating) return;
         const pendingText = offlineGenerationInputRef.current || pendingOfflineUserText;
         offlineTextInputRef.current?.restoreIfEmpty(pendingText);
+        // 手动停止也要把快照清掉：取消时 run 已被删除，finally 里的 finish 会提前 return，删不到这里
+        offlineUiSnapshots.delete(session.id);
         setPendingOfflineUserText("");
         offlineGenerationInputRef.current = "";
         setIsOfflineGenerating(false);
@@ -4364,6 +4385,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 showChatToast(`线下生成失败: ${error?.message || String(error)}`, 3000);
             } finally {
                 if (!finishOfflineGenerationRun(session.id, offlineRunId)) return;
+                // 这一轮已经结束（成功/失败都算），残留快照必须清掉，否则回到页面会假装还在生成
+                offlineUiSnapshots.delete(session.id);
                 setPendingOfflineUserText("");
                 offlineGenerationInputRef.current = "";
                 setIsOfflineGenerating(false);
