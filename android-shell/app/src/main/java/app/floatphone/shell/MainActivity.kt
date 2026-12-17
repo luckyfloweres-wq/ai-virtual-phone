@@ -93,6 +93,13 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this)
         setContentView(webView)
 
+        // 别把 WebView 的内部状态塞进 onSaveInstanceState 的 Bundle。
+        // Chromium 会把表单内容/滚动位置一起序列化成 WEBVIEW_CHROMIUM_STATE，
+        // 页面里躺着一大段文本时这份数据能到 900KB+，超过 Binder 单次事务的
+        // 1MB 上限，Activity 一 stop 就抛 TransactionTooLargeException 整个崩掉。
+        webView.isSaveEnabled = false
+        webView.setSaveFromParentEnabled(false)
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -216,6 +223,21 @@ class MainActivity : AppCompatActivity() {
         CookieManager.getInstance().flush()
         webView.destroy()
         super.onDestroy()
+    }
+
+    /**
+     * 再兜一层：即便某个子 View 还偷偷写了状态，也不把 view 层级状态交给系统进程。
+     * WebView 里的数据都在 IndexedDB / 服务端，进程重建后重新加载页面即可，不需要系统帮忙恢复。
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.remove("android:viewHierarchyState")
+    }
+
+    override fun onStop() {
+        // 高负载页面（长会话 + 大壁纸）在后台留一堆解码好的图层很吃内存
+        runCatching { webView.freeMemory() }
+        super.onStop()
     }
 
     /** 暴露给网页的原生桥（网页侧可用 window.AndroidShell 特性检测壳环境）。 */

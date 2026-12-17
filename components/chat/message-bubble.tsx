@@ -1497,13 +1497,17 @@ function LocationBubble({ msg }: { msg: ChatMessage }) {
                     {openable ? <span className="chat-location-badge">实地</span> : null}
                 </div>
             </div>
-            {peek ? (
+            {/* 必须挂到 body：气泡/消息卡上有 transform、backdrop-filter 之类的祖先，
+                会把 position:fixed 的包含块收窄成气泡本身，结果整页地图被压进气泡里
+                （只有一个黑色小方块）。走 portal 才能真正铺满整屏。 */}
+            {peek ? createPortal(
                 <div className="loc-peek" role="dialog" aria-label={name}>
                     <iframe className="loc-peek-frame" src={peekSrc} title={name} />
                     <button type="button" className="loc-peek-close" onClick={() => setPeek(false)}>
                         ‹ 关闭
                     </button>
-                </div>
+                </div>,
+                document.body,
             ) : null}
         </>
     );

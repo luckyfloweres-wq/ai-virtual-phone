@@ -5535,6 +5535,43 @@
   color: var(--c-danger, #ef4444);
 }
 
+/* ── 动态卡右上角「⋯」的点击可靠性 ──
+   封面区（.feed-cover-shell）在自定义主题里被拉得很高，它的透明盒子和第一张卡
+   的右上角会叠在一起，导致「刚进动态、没滚动」时点不动那个三点；滚过之后
+   封面滚出视口就正常了。这里把封面盒子的空白区变成不接收点击（封面本身的
+   点按区域单独放行），同时把三点抬到卡片最上层、放大热区。 */
+.moments-feed-page .feed-cover-shell {
+  pointer-events: none;
+}
+
+.moments-feed-page .feed-cover-bg {
+  pointer-events: auto;
+}
+
+.moments-feed-page .feed-post {
+  position: relative;
+  z-index: 1;
+}
+
+.moments-feed-page .feed-post-header {
+  position: relative;
+  z-index: 2;
+}
+
+.moments-feed-page .feed-post-more-btn {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 8px;
+  margin: -8px -8px -8px 0;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .feed-comment-reply-btn {
   background: transparent;
   border: 0;
