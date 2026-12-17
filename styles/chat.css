@@ -5545,22 +5545,24 @@
 }
 
 .moments-feed-page .feed-cover-bg {
-  pointer-events: auto;
+  /* 封面层不再吃点击：它被主题拉得极高，会盖住首卡右上角的「⋯」。
+     换封面走封面壳里那个按钮 / 长按，优先保证「⋯」能点。 */
+  pointer-events: none;
 }
 
 .moments-feed-page .feed-post {
   position: relative;
-  z-index: 1;
+  z-index: 5;
 }
 
 .moments-feed-page .feed-post-header {
   position: relative;
-  z-index: 2;
+  z-index: 6;
 }
 
 .moments-feed-page .feed-post-more-btn {
   position: relative;
-  z-index: 3;
+  z-index: 7;
   display: grid;
   place-items: center;
   min-width: 36px;
@@ -5570,6 +5572,10 @@
   pointer-events: auto;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+.moments-feed-page .feed-post-action-menu {
+  z-index: 60;
 }
 
 .feed-comment-reply-btn {

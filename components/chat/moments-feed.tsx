@@ -51,6 +51,36 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
     const [coverUrl, setCoverUrl] = useState<string | null>(null);
     const coverInputRef = useRef<HTMLInputElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
+
+    // 「⋯」防遮挡兜底
+    // 刚进动态、封面还在视口时，封面层/主题透明层会盖在首卡右上角，点击落不到按钮上，
+    // 滚过封面之后才恢复正常。这里在捕获阶段按坐标判定：只要点落在任意「⋯」的热区里，
+    // 就直接替用户点一下，不再依赖命中测试的结果。
+    useEffect(() => {
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target as Node | null;
+            const buttons = document.querySelectorAll<HTMLElement>(".moments-feed-page .feed-post-more-btn");
+            for (const button of Array.from(buttons)) {
+                if (target && button.contains(target)) return;
+                const rect = button.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) continue;
+                const pad = 8;
+                if (
+                    event.clientX >= rect.left - pad &&
+                    event.clientX <= rect.right + pad &&
+                    event.clientY >= rect.top - pad &&
+                    event.clientY <= rect.bottom + pad
+                ) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    button.click();
+                    return;
+                }
+            }
+        };
+        window.addEventListener("pointerdown", onPointerDown, true);
+        return () => window.removeEventListener("pointerdown", onPointerDown, true);
+    }, []);
     const userIdentity = resolveUserIdentity(undefined, "chat");
     const [signature, setSignature] = useState(() => {
         if (typeof window !== "undefined") {
