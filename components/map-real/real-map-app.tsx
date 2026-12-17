@@ -22,6 +22,7 @@ export type MapFocus = { lat: number; lng: number; name?: string; addr?: string 
 
 type BridgeIn =
   | { type: "realmap-ready" }
+  | { type: "realmap-refresh" }
   | { type: "realmap-close" }
   | { type: "realmap-chat"; charId: string; name: string }
   | { type: "realmap-pick"; place: PickedPlace }
@@ -65,12 +66,16 @@ export default function RealMapApp({
     focusRef.current = null;
   }, []);
 
-  const pushData = useCallback(async () => {
+  /**
+   * 把宿主数据推给地图页。soft=true 表示用户在地图里点了「更新」：
+   * 重新读一次日历/角色/钉点/世界书/短期记忆，但页面那边不抢镜头、不做首屏那套。
+   */
+  const pushData = useCallback(async (soft = false) => {
     const win = frameRef.current?.contentWindow;
     if (!win) return;
     try {
       const payload = await buildBridgePayloadAsync();
-      win.postMessage({ type: "realmap-data", payload }, "*");
+      win.postMessage({ type: "realmap-data", payload, soft }, "*");
       // 页面拿到数据后还要等一拍才落图，定位指令跟着后面发
       if (focusRef.current) window.setTimeout(sendFocus, 900);
     } catch {
@@ -91,6 +96,11 @@ export default function RealMapApp({
 
       if (data.type === "realmap-ready") {
         pushData();
+        return;
+      }
+      if (data.type === "realmap-refresh") {
+        // 地图里的「更新」：重新读一次日历与短期记忆，软推回去（不重置页面状态）
+        pushData(true);
         return;
       }
       if (data.type === "realmap-close") {
