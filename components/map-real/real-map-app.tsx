@@ -54,6 +54,8 @@ export default function RealMapApp({
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const focusRef = useRef<MapFocus | null>(focus ?? null);
+  /** 「选这里」或「关闭」只认第一次：iframe 卸载时某些 WebView 会再派一次 close */
+  const doneRef = useRef(false);
 
   const sendFocus = useCallback(() => {
     const win = frameRef.current?.contentWindow;
@@ -92,10 +94,14 @@ export default function RealMapApp({
         return;
       }
       if (data.type === "realmap-close") {
+        if (doneRef.current) return;
+        doneRef.current = true;
         onClose();
         return;
       }
       if (data.type === "realmap-pick") {
+        if (doneRef.current) return;
+        doneRef.current = true;
         const p = data.place;
         if (p && typeof p.lat === "number" && typeof p.lng === "number") {
           onPick?.({ name: p.name || "位置", addr: p.addr || "", lat: p.lat, lng: p.lng });

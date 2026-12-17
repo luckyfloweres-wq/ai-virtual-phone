@@ -1463,8 +1463,11 @@ function ImageBubble({
 function LocationBubble({ msg }: { msg: ChatMessage }) {
     const d = msg.mediaData;
     const [peek, setPeek] = useState(false);
-    const lat = typeof d?.lat === "number" ? d.lat : null;
-    const lng = typeof d?.lng === "number" ? d.lng : null;
+    // 老消息里 lat/lng 可能是字符串（AI 生成或旧版本存的），不转一下卡片就点不开
+    const latNum = d?.lat == null ? NaN : Number(d.lat);
+    const lngNum = d?.lng == null ? NaN : Number(d.lng);
+    const lat = Number.isFinite(latNum) ? latNum : null;
+    const lng = Number.isFinite(lngNum) ? lngNum : null;
     const tile = lat != null && lng != null ? satelliteTileUrl(lat, lng, 15) : "";
     const name = d?.label || "位置";
     const addr = d?.addr || "";
