@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
     CHAT_INITIAL_VISIBLE_MESSAGE_COUNT,
     CHAT_LOAD_MORE_MESSAGE_COUNT,
@@ -39,7 +39,8 @@ import { triggerDeleteFriendReaction } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
-import { resolveUserIdentity, loadPresets, savePresets, resolveChatPreset } from "@/lib/settings-storage";
+import { resolveUserIdentity, loadPresets, savePresets, resolveChatPreset, type ChatPresetResolution } from "@/lib/settings-storage";
+import type { PresetConfig } from "@/lib/settings-types";
 import { describeActivePreset, summarizePresetTags, retagDialoguePrompts, resolvePresetLayerMode } from "@/lib/preset-layers";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
@@ -183,6 +184,13 @@ import {
 import { ChatFallbackAvatar } from "./chat-fallback-avatar";
 import { MessageBubble, isStandaloneHtmlPreviewContent } from "./message-bubble";
 import { ScreenEffectSettingsModal } from "./screen-effect-settings-modal";
+
+/** 面板里算出来的「这一档预设现在是谁」：解析结果 + 系统预设 + 语境报告 + 显示名 */
+type PresetPanelInfo = ChatPresetResolution & {
+    builtin: PresetConfig | null;
+    report: ReturnType<typeof summarizePresetTags>;
+    label: string;
+};
 
 type ChatSettingsPanelProps = {
     session: ChatSession;
@@ -360,12 +368,15 @@ export function ChatSettingsPanel({
         return tags;
     }, [session.isGroup, session.isSpectator]);
     // 优先级：本会话 → 角色×应用 → 应用 → 角色 → 全局，命中哪层就显示哪层
-    const presetInfo = useMemo(() => {
+    // 线上 / 线下各算一份：线下有自己的专用预设时压过线上，没设就跟随线上
+    const buildPresetInfo = useCallback((offline: boolean): PresetPanelInfo | null => {
         try {
             const resolved = resolveChatPreset({
                 characterId: session.isGroup ? undefined : session.contactId,
                 appId: presetAppId,
                 sessionPresetId: session.presetId,
+                sessionOfflinePresetId: session.offlinePresetId,
+                offline,
             });
             const presets = loadPresets();
             const builtin = presets.find(item => item.builtIn) ?? null;
@@ -377,26 +388,37 @@ export function ChatSettingsPanel({
                 label: describeActivePreset(builtin, resolved.chosen),
             };
         } catch { return null; }
-        // presetTick：选了预设后手动触发重算（session 是可变对象）
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [session.contactId, session.isGroup, session.isSpectator, session.presetId, presetAppId, presetActiveTags, presetTick]);
-    const presetSourceText = useMemo(() => {
-        if (!presetInfo) return "";
-        const { chain } = presetInfo;
+    }, [session.contactId, session.isGroup, session.presetId, session.offlinePresetId, presetAppId, presetActiveTags]);
+    // presetTick：选了预设后手动触发重算（session 是可变对象）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const presetInfo = useMemo(() => buildPresetInfo(false), [buildPresetInfo, presetTick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const offlinePresetInfo = useMemo(() => buildPresetInfo(true), [buildPresetInfo, presetTick]);
+
+    const describeSource = (info: typeof presetInfo): string => {
+        if (!info) return "";
+        const { chain } = info;
+        if (chain.source === "session-offline") return "本会话 · 线下";
         if (chain.source === "session") return "本会话";
         if (chain.source === "char-app") return "角色×应用";
         if (chain.source === "app") return `应用「${presetAppId === "group_chat" ? "群聊" : "聊天"}」`;
         if (chain.source === "character") return "角色绑定";
         return "全局默认";
-    }, [presetInfo, presetAppId]);
-    const activePresetLabel = presetInfo
-        ? `${presetSourceText} · ${presetInfo.label}${presetInfo.missingPresetId ? "（原预设已不存在，已回落）" : ""}`
+    };
+    const labelOf = (info: typeof presetInfo): string => info
+        ? `${describeSource(info)} · ${info.label}${info.missingPresetId ? "（原预设已不存在，已回落）" : ""}`
         : "系统预设";
+    const presetSourceText = describeSource(presetInfo);
+    const activePresetLabel = labelOf(presetInfo);
+    /** 线下那一行的摘要：没设线下预设时明确写「跟随线上」 */
+    const offlinePresetLabel = session.offlinePresetId
+        ? labelOf(offlinePresetInfo)
+        : `跟随线上 · ${activePresetLabel}`;
     const openPresetPicker = () => setShowPresetPicker(true);
-    const applySessionPreset = (presetId?: string) => {
-        updateSession({ presetId });
+    /** 分两栏后不自动关弹窗：线上、线下两枚钮可以连着点 */
+    const applySessionPreset = (mode: "online" | "offline", presetId?: string) => {
+        updateSession(mode === "offline" ? { offlinePresetId: presetId } : { presetId });
         setPresetTick(v => v + 1);
-        setShowPresetPicker(false);
     };
     /** 把这份预设里「对话类但语境对不上」的条目，tag 改成当前会话的语境（只改这一份预设） */
     const retagActivePreset = () => {
@@ -932,7 +954,8 @@ export function ChatSettingsPanel({
                         <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
                         <div className="menu-label-group">
                             <span className="menu-label">聊天预设</span>
-                            <span className="menu-desc">{activePresetLabel}</span>
+                            <span className="menu-desc">线上 · {activePresetLabel}</span>
+                            <span className="menu-desc">线下 · {offlinePresetLabel}</span>
                             {presetInfo && presetInfo.report.retaggable > 0 && (
                                 <span className="menu-desc" style={{ color: presetInfo.chosen && !presetInfo.chosen.builtIn ? "var(--c-danger)" : undefined }}>
                                     另有 {presetInfo.report.retaggable} 条属于其它语境
@@ -1862,8 +1885,27 @@ export function ChatSettingsPanel({
             {showPresetPicker && (() => {
                 const allPresets = loadPresets();
                 const nameOf = (id: string) => allPresets.find(item => item.id === id)?.name || "已删除的预设";
-                const inheritedLabel = presetInfo ? `${presetSourceText} · ${presetInfo.label}` : "系统预设";
-                const shadowed = presetInfo?.chain.shadowed ?? [];
+                const inheritedOnline = presetInfo ? `${presetSourceText} · ${presetInfo.label}` : "系统预设";
+                const shadowedOnline = presetInfo?.chain.shadowed ?? [];
+                const shadowedOffline = offlinePresetInfo?.chain.shadowed ?? [];
+                const dotBase: CSSProperties = {
+                    display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    padding: "3px 7px", borderRadius: 7, lineHeight: 1.2,
+                    fontSize: 10, fontWeight: 700, flex: "0 0 auto",
+                };
+                const dotStyle = (on: boolean): CSSProperties => ({
+                    ...dotBase,
+                    background: on ? "color-mix(in srgb, var(--c-primary) 16%, transparent)" : "color-mix(in srgb, var(--c-text) 6%, transparent)",
+                    color: on ? "var(--c-primary)" : "color-mix(in srgb, var(--c-text) 42%, transparent)",
+                    border: `0.5px solid ${on ? "color-mix(in srgb, var(--c-primary) 34%, transparent)" : "transparent"}`,
+                });
+                const rowStyle = (on: boolean): CSSProperties => ({
+                    background: on ? "color-mix(in srgb, var(--c-primary) 7%, transparent)" : "transparent",
+                });
+                const toggle = (mode: "online" | "offline", id?: string) => {
+                    const current = mode === "offline" ? session.offlinePresetId : session.presetId;
+                    applySessionPreset(mode, current && current === id ? undefined : id);
+                };
                 return (
                     <div className="fixed inset-0 z-[10040] flex items-end justify-center bg-black/45 sm:items-center" role="dialog" aria-modal="true" aria-label="聊天预设" onClick={() => setShowPresetPicker(false)}>
                         <div className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-[var(--c-page-body-bg)] text-[var(--c-text)] shadow-2xl sm:rounded-2xl" onClick={event => event.stopPropagation()}>
@@ -1873,41 +1915,58 @@ export function ChatSettingsPanel({
                             </div>
                             <div className="flex-1 overflow-y-auto px-4 pb-4">
                                 <div className="ts-11 opacity-60">
-                                    只管这一间聊天 · 优先级最高：设了它，角色 / 应用 / 全局的预设就不再读取
+                                    左边钮 = 线上（AI 回你）· 右边钮 = 线下（你自己演对面）。两枚可以同时亮，也可以各点一份不同的。
                                 </div>
-                                {shadowed.length > 0 && (
+                                <div className="ts-11 mt-1 opacity-45">
+                                    再点一次已亮的钮 = 取消，回到跟随
+                                </div>
+                                {(shadowedOnline.length > 0 || shadowedOffline.length > 0) && (
                                     <div className="ts-11 mt-1" style={{ color: "var(--c-danger)" }}>
-                                        已覆盖{shadowed.map(level => `「${nameOf(level.presetId)}」`).join("、")}（不再读取）
+                                        {shadowedOnline.length > 0 && <div>线上已覆盖{shadowedOnline.map(level => `「${nameOf(level.presetId)}」`).join("、")}</div>}
+                                        {shadowedOffline.length > 0 && <div>线下已覆盖{shadowedOffline.map(level => `「${nameOf(level.presetId)}」`).join("、")}</div>}
                                     </div>
                                 )}
 
                                 <div className="mt-3 flex flex-col gap-1.5">
-                                    <button
-                                        type="button"
-                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
-                                        style={{ background: session.presetId ? "transparent" : "color-mix(in srgb, var(--c-text) 6%, transparent)" }}
-                                        onClick={() => applySessionPreset(undefined)}
+                                    {/* 跟随上级：线上回到角色/应用/全局，线下回到线上的那份 */}
+                                    <div
+                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5"
+                                        style={rowStyle(!session.presetId || !session.offlinePresetId)}
                                     >
-                                        <span className="ts-13 font-semibold">跟随上级</span>
-                                        <span className="ts-11 opacity-55 truncate">{inheritedLabel}</span>
-                                    </button>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="ts-13 font-semibold">跟随上级</div>
+                                            <div className="ts-11 opacity-55 truncate">
+                                                线上：{inheritedOnline}
+                                            </div>
+                                            <div className="ts-11 opacity-55 truncate">
+                                                线下：{session.offlinePresetId ? `跟随线上 · ${presetInfo?.label || "系统预设"}` : `跟随线上 · ${inheritedOnline}`}
+                                            </div>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-1">
+                                            <button type="button" style={dotStyle(!session.presetId)} aria-label="线上跟随上级" onClick={() => toggle("online")}>线上</button>
+                                            <button type="button" style={dotStyle(!session.offlinePresetId)} aria-label="线下跟随线上" onClick={() => toggle("offline")}>线下</button>
+                                        </div>
+                                    </div>
                                     {allPresets.map(item => {
                                         const report = summarizePresetTags(item, presetActiveTags);
-                                        const selected = session.presetId === item.id;
+                                        const onOnline = session.presetId === item.id;
+                                        const onOffline = session.offlinePresetId === item.id;
                                         return (
-                                            <button
+                                            <div
                                                 key={item.id}
-                                                type="button"
-                                                className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
-                                                style={{ background: selected ? "color-mix(in srgb, var(--c-primary) 12%, transparent)" : "transparent" }}
-                                                onClick={() => applySessionPreset(item.id)}
+                                                className="flex items-center gap-2 rounded-xl px-3 py-2.5"
+                                                style={rowStyle(onOnline || onOffline)}
                                             >
                                                 <span className="ts-13 font-semibold truncate">{item.name || "未命名"}</span>
                                                 <span className="ts-10 shrink-0 rounded-md px-1.5 py-0.5" style={{ background: "color-mix(in srgb, var(--c-text) 8%, transparent)" }}>
                                                     {item.builtIn ? "系统" : resolvePresetLayerMode(item) === "overlay" ? "叠加" : "整套"}
                                                 </span>
-                                                <span className="ml-auto ts-11 shrink-0 opacity-55">{report.active}/{report.total} 条可用</span>
-                                            </button>
+                                                <span className="ml-auto shrink-0 ts-11 opacity-55">{report.active}/{report.total}</span>
+                                                <div className="flex shrink-0 items-center gap-1">
+                                                    <button type="button" style={dotStyle(onOnline)} aria-label={`线上用「${item.name || "未命名"}」`} onClick={() => toggle("online", item.id)}>线上</button>
+                                                    <button type="button" style={dotStyle(onOffline)} aria-label={`线下用「${item.name || "未命名"}」`} onClick={() => toggle("offline", item.id)}>线下</button>
+                                                </div>
+                                            </div>
                                         );
                                     })}
                                 </div>
@@ -1915,7 +1974,7 @@ export function ChatSettingsPanel({
                                 {presetInfo && presetInfo.report.retaggable > 0 && presetInfo.chosen && !presetInfo.chosen.builtIn && (
                                     <div className="mt-3 rounded-xl p-3" style={{ background: "color-mix(in srgb, var(--c-danger) 8%, transparent)" }}>
                                         <div className="ts-12 font-semibold" style={{ color: "var(--c-danger)" }}>
-                                            {presetInfo.report.retaggable} 条对话条目语境不匹配
+                                            线上预设里有 {presetInfo.report.retaggable} 条对话条目语境不匹配
                                         </div>
                                         <div className="ts-11 mt-1 opacity-70">
                                             它们的 tag 不是当前会话的语境（{presetActiveTags.join(" + ")}），发出去会被丢掉。
@@ -1929,6 +1988,11 @@ export function ChatSettingsPanel({
                                 <div className="ts-10 mt-3 opacity-45">
                                     预设清单来自「设置 → 预设管理」；应用级/角色级绑定仍在「配置绑定」里改。
                                 </div>
+                            </div>
+                            <div className="px-4 pb-4 pt-2">
+                                <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => setShowPresetPicker(false)}>
+                                    完成
+                                </button>
                             </div>
                         </div>
                     </div>

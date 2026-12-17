@@ -1599,26 +1599,41 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             .filter((regex): regex is RegexConfig => Boolean(regex));
     }, [regexRevision, session.contactId, session.isGroup]);
 
-    // 流式预览的标签净化配置：与引擎同源（当前会话绑定的预设）。预设开启标签式思维链时，
-    // 生成过程中的预览也要按同一套标签剥掉思考过程/摘要，否则最终消息里被引擎剥掉的内容
-    // 会先在预览气泡里闪现（cleanStreamText 自身不猜配置型标签名，由这里统一传入）。
+    // 流式预览的标签净化配置：与引擎同源（线上用线上预设、线下用线下预设）。
+    // 预设开启标签式思维链时，生成过程中的预览也要按同一套标签剥掉思考过程/摘要，
+    // 否则最终消息里被引擎剥掉的内容会先在预览气泡里闪现（cleanStreamText 自身不猜
+    // 配置型标签名，由这里统一传入）。
     const streamPreviewTagConfig = useMemo(() => {
         const bindings = loadBindingConfig();
-        const slot = resolveBinding(bindings, session.isGroup ? undefined : session.contactId, session.isGroup ? "group_chat" : "chat", session.presetId);
-        const preset = loadPresets().find(item => item.id === slot.presetId) || null;
+        const appId = session.isGroup ? "group_chat" : "chat";
+        const charId = session.isGroup ? undefined : session.contactId;
+        const presets = loadPresets();
+        const onlineSlot = resolveBinding(bindings, charId, appId, session.presetId);
+        const onlinePreset = presets.find(item => item.id === onlineSlot.presetId) || null;
+        const offlineSlot = session.offlinePresetId
+            ? resolveBinding(bindings, charId, appId, session.offlinePresetId)
+            : onlineSlot;
+        const offlinePreset = session.offlinePresetId
+            ? (presets.find(item => item.id === offlineSlot.presetId) || null)
+            : onlinePreset;
         const withThoughtCompat = (tag: string): string[] => (tag === "thinking" ? ["thinking", "thought", "think"] : [tag]);
+        // 两份预设的「剔除文本」都要生效：线上/线下各出一段，预览阶段谁都不该闪现
+        const stripTexts = [...new Set([
+            ...(onlinePreset?.strip_texts || []),
+            ...(offlinePreset?.strip_texts || []),
+        ].filter(Boolean))];
         return {
-            online: preset?.online_thinking_enabled === true
-                ? withThoughtCompat(preset.online_thinking_tag?.trim() || "thinking")
+            online: onlinePreset?.online_thinking_enabled === true
+                ? withThoughtCompat(onlinePreset.online_thinking_tag?.trim() || "thinking")
                 : [],
-            offlineThinking: preset?.offline_thinking_enabled === true
-                ? withThoughtCompat(preset.thinking_tag?.trim() || "thinking")
+            offlineThinking: offlinePreset?.offline_thinking_enabled === true
+                ? withThoughtCompat(offlinePreset.thinking_tag?.trim() || "thinking")
                 : [],
-            summaryTag: preset?.story_summary_tag?.trim() || "summary",
+            summaryTag: (offlinePreset?.story_summary_tag || onlinePreset?.story_summary_tag || "summary").trim(),
             // 预设「剔除文本」：引擎最终会删，预览阶段同步删，避免闪现（字面量删除，成本极低）
-            stripTexts: (preset?.strip_texts || []).filter(Boolean),
+            stripTexts,
         };
-    }, [regexRevision, session.contactId, session.isGroup, session.presetId]);
+    }, [regexRevision, session.contactId, session.isGroup, session.presetId, session.offlinePresetId]);
 
     const displayRegexMacroEngine = useMemo(() => {
         const charName = session.isGroup

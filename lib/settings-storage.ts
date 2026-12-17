@@ -1082,7 +1082,7 @@ export function resolveBinding(
 }
 
 /** 预设这一项最终是从哪一层来的（给 UI 显示「为什么是它」）。 */
-export type PresetBindingSource = "session" | "char-app" | "app" | "character" | "global";
+export type PresetBindingSource = "session-offline" | "session" | "char-app" | "app" | "character" | "global";
 
 export type PresetBindingChain = {
     presetId?: string;
@@ -1100,12 +1100,13 @@ export function resolvePresetChain(
     characterId?: string,
     appId?: string,
     sessionPresetId?: string | null,
+    sessionSource: PresetBindingSource = "session",
 ): PresetBindingChain {
     const charBinding = characterId
         ? config.characterBindings.find(b => b.characterId === characterId)
         : undefined;
     const levels: Array<{ source: PresetBindingSource; presetId?: string }> = [
-        { source: "session", presetId: sessionPresetId || undefined },
+        { source: sessionSource, presetId: sessionPresetId || undefined },
         { source: "char-app", presetId: appId ? charBinding?.appOverrides?.[appId]?.presetId : undefined },
         { source: "app", presetId: appId ? config.appDefaults?.[appId]?.presetId : undefined },
         { source: "character", presetId: charBinding?.defaults?.presetId },
@@ -1136,9 +1137,20 @@ export function resolveChatPreset(input: {
     characterId?: string;
     appId?: string;
     sessionPresetId?: string | null;
+    /** 线下专用预设；只有 offline=true 且它有值时才压过 sessionPresetId */
+    sessionOfflinePresetId?: string | null;
+    offline?: boolean;
 }): ChatPresetResolution {
     const config = loadBindingConfig();
-    const chain = resolvePresetChain(config, input.characterId, input.appId, input.sessionPresetId);
+    const offlinePresetId = input.offline ? (input.sessionOfflinePresetId || null) : null;
+    const effectivePresetId = offlinePresetId || input.sessionPresetId;
+    const chain = resolvePresetChain(
+        config,
+        input.characterId,
+        input.appId,
+        effectivePresetId,
+        offlinePresetId ? "session-offline" : "session",
+    );
     const presets = loadPresets();
     const chosen = chain.presetId ? presets.find(item => item.id === chain.presetId) ?? null : null;
     return {

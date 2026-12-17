@@ -67,11 +67,17 @@ export type ChatSession = {
      */
     offlineSummaryRetry?: boolean;
     /**
-     * 本会话专用预设（单聊/群聊/围观群/线下共用这一份）。
+     * 本会话专用预设（线上用；群聊/围观群的线上回复也走它）。
      * 有值时就压过「角色 / 应用 / 全局」的 presetId，优先级最高；
      * 只覆盖预设，世界书、正则、API、身份仍按原级联走。空值 = 跟随上级。
      */
     presetId?: string;
+    /**
+     * 本会话的「线下专用预设」：只在线下模式（自己演对面/推进线下互动）生效。
+     * 有值时压过 presetId；空值 = 跟随线上（presetId → 角色/应用/全局）。
+     * 这样一份聊天可以线上用 A、线下用 B，互不干扰。
+     */
+    offlinePresetId?: string;
     // Group chat fields
     isGroup?: boolean;
     groupName?: string;

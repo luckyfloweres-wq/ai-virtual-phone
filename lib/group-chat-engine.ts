@@ -298,7 +298,13 @@ async function buildGroupChatPromptMessages(
     const participantIds = session.participantIds || [];
 
     const bindings = loadBindingConfig();
-    const activeSlot = resolveBinding(bindings, undefined, "group_chat", session.presetId);
+    // 线下模式先算：决定用线下专用预设还是线上的那份
+    const requestedAppTags = options?.appTags ?? ["group_chat", "text"];
+    const offlineRequested = requestedAppTags.includes("offline");
+    const sessionPresetId = offlineRequested
+        ? (session.offlinePresetId || session.presetId)
+        : session.presetId;
+    const activeSlot = resolveBinding(bindings, undefined, "group_chat", sessionPresetId);
 
     const apiConfigs = loadApiConfigs();
     const boundConfigId = options?.apiConfigId || activeSlot.apiConfigId;
@@ -320,7 +326,7 @@ async function buildGroupChatPromptMessages(
 
     const userIdentity = resolveUserIdentity(undefined, "group_chat");
     const userName = userIdentity?.name ?? "用户";
-    const baseAppTags = options?.appTags ?? ["group_chat", "text"];
+    const baseAppTags = requestedAppTags;
     // 围观群：追加 spectator tag 激活围观语境条目（tags 子集过滤，老条目不受影响）。
     // 只在宿主群聊链路追加——自定义 APP 的纯 appTags 生成（generateGroupRawCompletion）不掺宿主场景 tag。
     const activeAppTags = session.isSpectator && baseAppTags.includes("group_chat") && !baseAppTags.includes("spectator")

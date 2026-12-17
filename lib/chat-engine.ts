@@ -1829,8 +1829,13 @@ export async function buildChatPromptMessages(
     if (!character) throw new ChatEngineError(`Character not found: ${session.contactId}`);
 
     const resolvedAppId = options?.appId ?? "chat";
+    // 线下模式要先算：它决定用「线下专用预设」还是线上的那份
+    const isOfflineMode = options?.appTags?.includes("offline") === true;
+    const sessionPresetId = isOfflineMode
+        ? (session.offlinePresetId || session.presetId)
+        : session.presetId;
     const bindings = loadBindingConfig();
-    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId, session.presetId);
+    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId, sessionPresetId);
 
     if (!activeSlot.apiConfigId) {
         throw new ChatEngineError(`No API Configuration bound for ${character.name}. Please go to Settings -> Chat to assign one.`);
@@ -1882,7 +1887,6 @@ export async function buildChatPromptMessages(
     const promptTimeContext = buildCharacterTimeContext(character.timeZone, now);
     const promptTimestampOptions = getPromptTimestampOptionsForTimeContext(promptTimeContext);
     const memConfig = loadMemoryConfig();
-    const isOfflineMode = options?.appTags?.includes("offline") === true;
     const effectiveAppTags = mergeAppTags(options?.appTags, promptProfile?.appTags, resolvedAppId);
     const toolsAllowed = options?.toolsAllowed !== false && !isOfflineMode;
     const enabledTools = toolsAllowed ? getEnabledTools(resolvedAppId) : [];
