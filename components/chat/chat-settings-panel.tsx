@@ -39,7 +39,7 @@ import { triggerDeleteFriendReaction } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
-import { resolveUserIdentity, loadPresets, savePresets, resolveChatPreset, type ChatPresetResolution } from "@/lib/settings-storage";
+import { resolveUserIdentity, loadPresets, savePresets, createPreset, resolveChatPreset, loadApiConfigs, loadWorldBooks, loadBindingConfig, type ChatPresetResolution } from "@/lib/settings-storage";
 import type { PresetConfig } from "@/lib/settings-types";
 import { describeActivePreset, summarizePresetTags, retagDialoguePrompts, resolvePresetLayerMode } from "@/lib/preset-layers";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
@@ -47,7 +47,7 @@ import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
-import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Cpu, BookOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { ConfirmDialog } from "@/components/ui/modal";
@@ -420,19 +420,131 @@ export function ChatSettingsPanel({
         updateSession(mode === "offline" ? { offlinePresetId: presetId } : { presetId });
         setPresetTick(v => v + 1);
     };
-    /** 把这份预设里「对话类但语境对不上」的条目，tag 改成当前会话的语境（只改这一份预设） */
+    /**
+     * 把这份预设里「对话类但语境对不上」的条目补成当前会话的语境，
+     * **另存为一份新预设**：原预设一个字都不动，补完把本会话（线上）指到新的那份。
+     */
     const retagActivePreset = () => {
         const target = presetInfo?.chosen;
         if (!target || target.builtIn) return;
-        const presets = loadPresets();
-        const idx = presets.findIndex(item => item.id === target.id);
-        if (idx < 0) return;
-        const { prompts, changed } = retagDialoguePrompts(presets[idx], presetActiveTags);
+        const { prompts, changed } = retagDialoguePrompts(target, presetActiveTags);
         if (changed === 0) return;
-        if (!window.confirm(`把「${target.name || "这份预设"}」里 ${changed} 条对话条目的语境改成当前会话（${presetActiveTags.join(" + ")}）？\n只改这一份预设，其它预设不受影响。`)) return;
-        presets[idx] = { ...presets[idx], prompts, editedAt: Date.now() };
-        savePresets(presets);
+        const presets = loadPresets();
+        // 名字跟着补成了什么语境走：补成单聊叫「· 聊天」，补成群聊叫「· 群聊」
+        const scopeWord = session.isGroup ? "群聊" : "聊天";
+        const baseName = (target.name || "未命名预设").trim();
+        let name = baseName.includes(scopeWord) ? `${baseName}（补齐）` : `${baseName} · ${scopeWord}`;
+        let suffix = 2;
+        while (presets.some(item => item.name === name)) {
+            name = `${baseName.includes(scopeWord) ? `${baseName}（补齐）` : `${baseName} · ${scopeWord}`} ${suffix++}`;
+        }
+        if (!window.confirm(
+            `「${baseName}」里有 ${changed} 条对话条目的语境跟当前会话（${presetActiveTags.join(" + ")}）对不上。\n\n` +
+            `会新建一份「${name}」，把这 ${changed} 条改过来；原预设保持原样不动，本会话的线上换成新的这份。`,
+        )) return;
+        const fresh = createPreset(name);
+        const clone: PresetConfig = {
+            ...target,
+            id: fresh.id,
+            name,
+            createdAt: fresh.createdAt,
+            updatedAt: Date.now(),
+            editedAt: Date.now(),
+            prompts,
+        };
+        savePresets([...presets, clone]);
+        updateSession({ presetId: clone.id });
         setPresetTick(v => v + 1);
+    };
+
+    // ── 本会话专用 API / 世界书 ─────────────────────────────
+    const [showApiPicker, setShowApiPicker] = useState(false);
+    const [showWorldBookPicker, setShowWorldBookPicker] = useState(false);
+    const [sessionBindingTick, setSessionBindingTick] = useState(0);
+    /** 会话里自己选的那几本（空 = 没设，跟随上级）；线下没设就跟线上 */
+    const sessionOnlineWorldBookIds = session.worldBookIds?.length ? session.worldBookIds : undefined;
+    const sessionOfflineWorldBookIds = session.offlineWorldBookIds?.length ? session.offlineWorldBookIds : undefined;
+    const allWorldBooksForPanel = useMemo(() => {
+        try { return loadWorldBooks(); } catch { return []; }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sessionBindingTick]);
+    /** 上级（角色×应用 → 应用 → 角色 → 全局）里命中的那份，用来写「跟随 · …」 */
+    const inheritedBinding = useMemo(() => {
+        try {
+            const config = loadBindingConfig();
+            const charBinding = session.isGroup
+                ? undefined
+                : config.characterBindings.find(b => b.characterId === session.contactId);
+            const pick = <T,>(values: Array<{ label: string; value?: T[] | string | undefined }>): { label: string; value?: T[] | string } | null => {
+                for (const item of values) {
+                    if (Array.isArray(item.value) ? item.value.length > 0 : Boolean(item.value)) return item;
+                }
+                return null;
+            };
+            const apiHit = pick<string>([
+                { label: "角色×应用", value: charBinding?.appOverrides?.[presetAppId]?.apiConfigId },
+                { label: `应用「${presetAppId === "group_chat" ? "群聊" : "聊天"}」`, value: config.appDefaults?.[presetAppId]?.apiConfigId },
+                { label: "角色绑定", value: charBinding?.defaults?.apiConfigId },
+                { label: "全局默认", value: config.globalDefaults?.apiConfigId },
+            ]);
+            const wbHit = pick<string>([
+                { label: "角色×应用", value: charBinding?.appOverrides?.[presetAppId]?.worldBookIds },
+                { label: `应用「${presetAppId === "group_chat" ? "群聊" : "聊天"}」`, value: config.appDefaults?.[presetAppId]?.worldBookIds },
+                { label: "角色绑定", value: charBinding?.defaults?.worldBookIds },
+                { label: "全局默认", value: config.globalDefaults?.worldBookIds },
+            ]);
+            return {
+                apiConfigId: typeof apiHit?.value === "string" ? apiHit.value : undefined,
+                apiSource: apiHit?.label,
+                worldBookIds: Array.isArray(wbHit?.value) ? wbHit.value as string[] : [],
+                worldBookSource: wbHit?.label,
+            };
+        } catch {
+            return { apiConfigId: undefined, apiSource: undefined, worldBookIds: [], worldBookSource: undefined };
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session.isGroup, session.contactId, presetAppId, sessionBindingTick]);
+    const apiConfigsForPanel = useMemo(() => {
+        try { return loadApiConfigs(); } catch { return []; }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showApiPicker, sessionBindingTick]);
+    const apiNameOf = (id?: string | null): string => {
+        if (!id) return "";
+        return apiConfigsForPanel.find(item => item.id === id)?.name || "已删除的 API";
+    };
+    const sessionApiLabel = session.apiConfigId
+        ? `本会话 · ${apiNameOf(session.apiConfigId)}`
+        : inheritedBinding.apiConfigId
+            ? `跟随 · ${inheritedBinding.apiSource} · ${apiNameOf(inheritedBinding.apiConfigId)}`
+            : "跟随 · 未绑定 API";
+    const describeWorldBooks = (ids?: string[], source?: string): string => {
+        if (ids && ids.length > 0) {
+            const names = ids.slice(0, 2).map(id => allWorldBooksForPanel.find(b => b.id === id)?.name || "已删除的世界书");
+            return `本会话 · ${names.join("、")}${ids.length > 2 ? ` 等 ${ids.length} 本` : ""}`;
+        }
+        if (source && inheritedBinding.worldBookIds.length > 0) return `跟随 · ${source} · ${inheritedBinding.worldBookIds.length} 本`;
+        return "跟随 · 未绑定世界书";
+    };
+    const onlineWorldBookLabel = describeWorldBooks(sessionOnlineWorldBookIds, inheritedBinding.worldBookSource);
+    const offlineWorldBookLabel = sessionOfflineWorldBookIds
+        ? describeWorldBooks(sessionOfflineWorldBookIds, inheritedBinding.worldBookSource)
+        : `跟随线上 · ${onlineWorldBookLabel}`;
+    const applySessionApi = (apiConfigId?: string) => {
+        updateSession({ apiConfigId });
+        setSessionBindingTick(v => v + 1);
+    };
+    /** 线上、线下各点各的；某一栏第一次点的时候从另一栏/上级拷一份过来，避免「只加一本」 */
+    const toggleSessionWorldBook = (mode: "online" | "offline", id: string) => {
+        const base = mode === "offline"
+            ? (sessionOfflineWorldBookIds ?? sessionOnlineWorldBookIds ?? inheritedBinding.worldBookIds)
+            : (sessionOnlineWorldBookIds ?? inheritedBinding.worldBookIds);
+        const next = base.includes(id) ? base.filter(item => item !== id) : [...base, id];
+        updateSession(mode === "offline" ? { offlineWorldBookIds: next } : { worldBookIds: next });
+        setSessionBindingTick(v => v + 1);
+    };
+    const clearSessionWorldBooks = (mode: "online" | "offline") => {
+        updateSession(mode === "offline" ? { offlineWorldBookIds: undefined } : { worldBookIds: undefined });
+        setSessionBindingTick(v => v + 1);
     };
     const statusPresetSupported = useMemo(() => {
         if (session.isGroup) return false;
@@ -966,7 +1078,27 @@ export function ChatSettingsPanel({
                     </button>
                 </div>
 
-                {/* Group member management */}
+                {/* 本会话专用 API / 世界书：只影响这一间聊天（群聊、围观群各自一份） */}
+                <div className="menu-group">
+                    <button className="menu-item" onClick={() => setShowApiPicker(true)}>
+                        <ChatInfoIcon icon={Cpu} color={BINDING_ACCENTS.api} />
+                        <div className="menu-label-group">
+                            <span className="menu-label">聊天 API</span>
+                            <span className="menu-desc">{sessionApiLabel}</span>
+                        </div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>
+                    <button className="menu-item" onClick={() => setShowWorldBookPicker(true)}>
+                        <ChatInfoIcon icon={BookOpen} color={BINDING_ACCENTS.memory} />
+                        <div className="menu-label-group">
+                            <span className="menu-label">聊天世界书</span>
+                            <span className="menu-desc">线上 · {onlineWorldBookLabel}</span>
+                            <span className="menu-desc">线下 · {offlineWorldBookLabel}</span>
+                        </div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>
+                </div>
+
                 {session.isGroup && (
                     <div className="menu-group">
                         <div className="menu-item" style={{ cursor: "default" }}>
@@ -1993,6 +2125,140 @@ export function ChatSettingsPanel({
                                 <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => setShowPresetPicker(false)}>
                                     完成
                                 </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
+
+            {/* 本会话专用 API */}
+            {showApiPicker && (
+                <div className="fixed inset-0 z-[10040] flex items-end justify-center bg-black/45 sm:items-center" role="dialog" aria-modal="true" aria-label="聊天 API" onClick={() => setShowApiPicker(false)}>
+                    <div className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-[var(--c-page-body-bg)] text-[var(--c-text)] shadow-2xl sm:rounded-2xl" onClick={event => event.stopPropagation()}>
+                        <div className="flex items-center justify-between px-5 pb-2 pt-4">
+                            <div className="font-bold text-[var(--c-text-title)]">聊天 API</div>
+                            <button type="button" className="modal-header-btn modal-header-btn-muted" aria-label="关闭" onClick={() => setShowApiPicker(false)}><X size={18} /></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto px-4 pb-4">
+                            <div className="ts-11 opacity-60">只管这间聊天：设了就压过「人物 API」和「默认 API」，其它 App 不受影响。</div>
+                            <div className="mt-3 flex flex-col gap-1.5">
+                                <button
+                                    type="button"
+                                    className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
+                                    style={{ background: session.apiConfigId ? "transparent" : "color-mix(in srgb, var(--c-primary) 7%, transparent)" }}
+                                    onClick={() => applySessionApi(undefined)}
+                                >
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block ts-13 font-semibold">跟随上级</span>
+                                        <span className="block ts-11 opacity-55 truncate">
+                                            {inheritedBinding.apiConfigId ? `${inheritedBinding.apiSource} · ${apiNameOf(inheritedBinding.apiConfigId)}` : "未绑定 API"}
+                                        </span>
+                                    </span>
+                                    <span className="ts-11 shrink-0" style={{ color: session.apiConfigId ? "color-mix(in srgb, var(--c-text) 35%, transparent)" : "var(--c-primary)" }}>
+                                        {session.apiConfigId ? "" : "当前"}
+                                    </span>
+                                </button>
+                                {apiConfigsForPanel.map(item => {
+                                    const on = session.apiConfigId === item.id;
+                                    return (
+                                        <button
+                                            key={item.id}
+                                            type="button"
+                                            className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-left"
+                                            style={{ background: on ? "color-mix(in srgb, var(--c-primary) 7%, transparent)" : "transparent" }}
+                                            onClick={() => applySessionApi(item.id)}
+                                        >
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block ts-13 font-semibold truncate">{item.name || "未命名 API"}</span>
+                                                <span className="block ts-11 opacity-50 truncate">{item.defaultModel || item.provider || ""}</span>
+                                            </span>
+                                            <span className="ts-11 shrink-0" style={{ color: on ? "var(--c-primary)" : "color-mix(in srgb, var(--c-text) 35%, transparent)" }}>{on ? "当前" : ""}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            {apiConfigsForPanel.length === 0 && (
+                                <div className="ts-11 mt-2 opacity-50">还没有 API 配置，先去「设置 → API」加一条。</div>
+                            )}
+                            <div className="ts-10 mt-3 opacity-45">优先级：本会话 &gt; 角色×应用 &gt; 应用 &gt; 角色 &gt; 全局默认。</div>
+                        </div>
+                        <div className="px-4 pb-4 pt-2">
+                            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => setShowApiPicker(false)}>完成</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* 本会话专用世界书：线上 / 线下各一套 */}
+            {showWorldBookPicker && (() => {
+                const dotBase: CSSProperties = {
+                    display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    padding: "3px 7px", borderRadius: 7, lineHeight: 1.2,
+                    fontSize: 10, fontWeight: 700, flex: "0 0 auto",
+                };
+                const dotStyle = (on: boolean): CSSProperties => ({
+                    ...dotBase,
+                    background: on ? "color-mix(in srgb, var(--c-primary) 16%, transparent)" : "color-mix(in srgb, var(--c-text) 6%, transparent)",
+                    color: on ? "var(--c-primary)" : "color-mix(in srgb, var(--c-text) 42%, transparent)",
+                    border: `0.5px solid ${on ? "color-mix(in srgb, var(--c-primary) 34%, transparent)" : "transparent"}`,
+                });
+                const onlineBase = sessionOnlineWorldBookIds ?? inheritedBinding.worldBookIds;
+                const offlineBase = sessionOfflineWorldBookIds ?? onlineBase;
+                return (
+                    <div className="fixed inset-0 z-[10040] flex items-end justify-center bg-black/45 sm:items-center" role="dialog" aria-modal="true" aria-label="聊天世界书" onClick={() => setShowWorldBookPicker(false)}>
+                        <div className="flex max-h-[86vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-[var(--c-page-body-bg)] text-[var(--c-text)] shadow-2xl sm:rounded-2xl" onClick={event => event.stopPropagation()}>
+                            <div className="flex items-center justify-between px-5 pb-2 pt-4">
+                                <div className="font-bold text-[var(--c-text-title)]">聊天世界书</div>
+                                <button type="button" className="modal-header-btn modal-header-btn-muted" aria-label="关闭" onClick={() => setShowWorldBookPicker(false)}><X size={18} /></button>
+                            </div>
+                            <div className="flex-1 overflow-y-auto px-4 pb-4">
+                                <div className="ts-11 opacity-60">左边钮 = 线上 · 右边钮 = 线下。点亮哪几本就用哪几本（整套替换上级），两栏各点各的。</div>
+                                <div className="ts-11 mt-1 opacity-45">某一栏一本都不亮 = 跟随上级；线下没设 = 跟随线上那份。</div>
+                                <div className="mt-3 flex flex-col gap-1.5">
+                                    <div
+                                        className="flex items-center gap-2 rounded-xl px-3 py-2.5"
+                                        style={{ background: (!sessionOnlineWorldBookIds || !sessionOfflineWorldBookIds) ? "color-mix(in srgb, var(--c-primary) 7%, transparent)" : "transparent" }}
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="ts-13 font-semibold">跟随上级</div>
+                                            <div className="ts-11 opacity-55 truncate">
+                                                线上：{inheritedBinding.worldBookIds.length > 0 ? `${inheritedBinding.worldBookSource} · ${inheritedBinding.worldBookIds.length} 本` : "未绑定世界书"}
+                                            </div>
+                                            <div className="ts-11 opacity-55 truncate">
+                                                线下：{sessionOfflineWorldBookIds ? `跟随线上 · ${sessionOnlineWorldBookIds?.length || 0} 本` : "跟随线上"}
+                                            </div>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-1">
+                                            <button type="button" style={dotStyle(!sessionOnlineWorldBookIds)} aria-label="线上跟随上级" onClick={() => clearSessionWorldBooks("online")}>线上</button>
+                                            <button type="button" style={dotStyle(!sessionOfflineWorldBookIds)} aria-label="线下跟随线上" onClick={() => clearSessionWorldBooks("offline")}>线下</button>
+                                        </div>
+                                    </div>
+                                    {allWorldBooksForPanel.map(item => {
+                                        const onOnline = onlineBase.includes(item.id) && Boolean(sessionOnlineWorldBookIds);
+                                        const onOffline = offlineBase.includes(item.id) && Boolean(sessionOfflineWorldBookIds);
+                                        return (
+                                            <div
+                                                key={item.id}
+                                                className="flex items-center gap-2 rounded-xl px-3 py-2.5"
+                                                style={{ background: (onOnline || onOffline) ? "color-mix(in srgb, var(--c-primary) 7%, transparent)" : "transparent" }}
+                                            >
+                                                <span className="ts-13 font-semibold truncate">{item.name || "未命名世界书"}</span>
+                                                <span className="ml-auto shrink-0 ts-11 opacity-50">{item.entries?.length ?? 0} 条</span>
+                                                <div className="flex shrink-0 items-center gap-1">
+                                                    <button type="button" style={dotStyle(onOnline)} aria-label={`线上用「${item.name || "未命名世界书"}」`} onClick={() => toggleSessionWorldBook("online", item.id)}>线上</button>
+                                                    <button type="button" style={dotStyle(onOffline)} aria-label={`线下用「${item.name || "未命名世界书"}」`} onClick={() => toggleSessionWorldBook("offline", item.id)}>线下</button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                {allWorldBooksForPanel.length === 0 && (
+                                    <div className="ts-11 mt-2 opacity-50">还没有世界书，先去「设置 → 世界书」建一本。</div>
+                                )}
+                                <div className="ts-10 mt-3 opacity-45">优先级：本会话世界书 &gt; 人物世界书 &gt; 默认世界书。群聊里设了就是全群都用这几本。</div>
+                            </div>
+                            <div className="px-4 pb-4 pt-2">
+                                <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => setShowWorldBookPicker(false)}>完成</button>
                             </div>
                         </div>
                     </div>

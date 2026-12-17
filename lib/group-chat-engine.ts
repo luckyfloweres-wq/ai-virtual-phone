@@ -1,7 +1,7 @@
 // lib/group-chat-engine.ts
 // Group chat engine: single API call for all characters.
 
-import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, isSessionStreamingEnabled } from "./chat-storage";
+import { ChatSession, ChatMessage, loadChatAppSettings, createResponseBatchId, createResponseRoundId, createToolExecutionId, loadChatSessions, getLatestCharacterStateValues, isSessionStreamingEnabled, resolveSessionWorldBookIds } from "./chat-storage";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, RegexConfig } from "./settings-types";
 import { loadCharacters } from "./character-storage";
@@ -304,7 +304,12 @@ async function buildGroupChatPromptMessages(
     const sessionPresetId = offlineRequested
         ? (session.offlinePresetId || session.presetId)
         : session.presetId;
-    const activeSlot = resolveBinding(bindings, undefined, "group_chat", sessionPresetId);
+    // 本会话专用 API / 世界书（世界书线下没设就跟线上），压过角色与应用绑定
+    const sessionWorldBookIds = resolveSessionWorldBookIds(session, offlineRequested);
+    const activeSlot = resolveBinding(bindings, undefined, "group_chat", sessionPresetId, {
+        apiConfigId: session.apiConfigId,
+        worldBookIds: sessionWorldBookIds,
+    });
 
     const apiConfigs = loadApiConfigs();
     const boundConfigId = options?.apiConfigId || activeSlot.apiConfigId;
@@ -347,9 +352,11 @@ async function buildGroupChatPromptMessages(
         const scheduleSummary = buildCalendarScheduleMarker("character", charId, getWeekStartIso(now));
         const currentSchedule = getCurrentCalendarScheduleForPrompt("character", charId, now);
         const charSlot = resolveBinding(bindings, charId, "group_chat");
+        // 本会话选了世界书就整套覆盖每个成员自己的那份（会话 > 人物）
+        const memberWorldBookIds = sessionWorldBookIds ?? charSlot.worldBookIds;
         const worldBooks = promptProfile?.enableWorldBooks === false
             ? []
-            : (charSlot.worldBookIds || []).map(id => allWorldBooks.find(w => w.id === id)).filter(Boolean) as typeof allWorldBooks;
+            : (memberWorldBookIds || []).map(id => allWorldBooks.find(w => w.id === id)).filter(Boolean) as typeof allWorldBooks;
         const { wbActivationContext } = prepareShortTermContext(charId, "group_chat", {
             userName,
             excludeGroupSessionId: isOfflineMode ? undefined : session.id,

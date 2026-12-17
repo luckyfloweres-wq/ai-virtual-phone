@@ -23,6 +23,7 @@ import {
     createResponseBatchId,
     createToolExecutionId,
     isSessionStreamingEnabled,
+    resolveSessionWorldBookIds,
 } from "./chat-storage";
 import { extractTextToolDirectiveText, stripTextToolDirectives } from "./text-tool-protocol";
 import type { ApiConfig, PresetConfig, Prompt, PromptOrderEntry, RegexConfig } from "./settings-types";
@@ -1835,7 +1836,12 @@ export async function buildChatPromptMessages(
         ? (session.offlinePresetId || session.presetId)
         : session.presetId;
     const bindings = loadBindingConfig();
-    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId, sessionPresetId);
+    // 本会话专用 API / 世界书（世界书线下没设就跟线上），压过角色与应用绑定
+    const sessionWorldBookIds = resolveSessionWorldBookIds(session, isOfflineMode);
+    const activeSlot = resolveBinding(bindings, character.id, resolvedAppId, sessionPresetId, {
+        apiConfigId: session.apiConfigId,
+        worldBookIds: sessionWorldBookIds,
+    });
 
     if (!activeSlot.apiConfigId) {
         throw new ChatEngineError(`No API Configuration bound for ${character.name}. Please go to Settings -> Chat to assign one.`);

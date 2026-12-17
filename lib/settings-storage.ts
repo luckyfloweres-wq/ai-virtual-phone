@@ -1033,12 +1033,20 @@ export function setCharacterBinding(config: BindingConfig, binding: CharacterBin
  *
  * sessionPresetId：本会话自己选的预设（聊天信息里一键设定），只覆盖 presetId 一项，
  * 其余字段（API/身份/世界书/正则）仍按原来的级联走。
+ *
+ * sessionOverrides：本会话专用的 API 与世界书（聊天信息里的「聊天 API」「聊天世界书」）。
+ * 传进来就压在最上面：会话 > 角色×应用 > 应用 > 角色 > 全局。
  */
 export function resolveBinding(
     config: BindingConfig,
     characterId?: string,
     appId?: string,
     sessionPresetId?: string | null,
+    sessionOverrides?: {
+        apiConfigId?: string | null;
+        /** 会话世界书；undefined = 本会话没设，继续走级联；空数组按「没设」处理 */
+        worldBookIds?: string[] | null;
+    } | null,
 ): BindingSlot {
     const global = config.globalDefaults;
 
@@ -1077,6 +1085,12 @@ export function resolveBinding(
 
     // 会话级最高：只压预设这一项
     if (sessionPresetId) resolved.presetId = sessionPresetId;
+
+    // 本会话的 API / 世界书：比角色×应用还高一层
+    if (sessionOverrides?.apiConfigId) resolved.apiConfigId = sessionOverrides.apiConfigId;
+    if (sessionOverrides?.worldBookIds && sessionOverrides.worldBookIds.length > 0) {
+        resolved.worldBookIds = [...sessionOverrides.worldBookIds];
+    }
 
     return resolved;
 }

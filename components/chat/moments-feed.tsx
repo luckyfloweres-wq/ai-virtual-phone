@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react
 import { getAllPosts, deleteMomentPost, getUnreadMomentsNotifications, saveMomentsLastSeen, addMomentComment } from "@/lib/moments-storage";
 import { loadChatContacts } from "@/lib/chat-storage";
 import { resolveUserIdentity } from "@/lib/settings-storage";
+import { loadApiConfigs, loadBindingConfig, saveBindingConfig } from "@/lib/settings-storage";
 import { saveChatImageToIndexedDB, getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import type { MomentComment, MomentPost } from "@/lib/moments-types";
 import { MomentPostCard } from "./moment-post-card";
@@ -68,6 +69,31 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
 
     const [unreadNotifs, setUnreadNotifs] = useState<ReturnType<typeof getUnreadMomentsNotifications>>([]);
     const [showNotifModal, setShowNotifModal] = useState(false);
+    // 朋友圈专用 API：写的就是「配置绑定 → 应用 → 朋友圈」那一项，两边同一个值
+    const [showMomentsSettings, setShowMomentsSettings] = useState(false);
+    const [momentsApiTick, setMomentsApiTick] = useState(0);
+    const momentsApiConfigId = (() => {
+        void momentsApiTick;
+        try { return loadBindingConfig().appDefaults?.moments?.apiConfigId || ""; } catch { return ""; }
+    })();
+    const momentsApiConfigs = (() => {
+        void momentsApiTick;
+        try { return loadApiConfigs(); } catch { return []; }
+    })();
+    const saveMomentsApi = (apiConfigId?: string) => {
+        try {
+            const config = loadBindingConfig();
+            const appDefaults = { ...(config.appDefaults ?? {}) };
+            const current = { ...(appDefaults.moments ?? {}) };
+            if (apiConfigId) current.apiConfigId = apiConfigId;
+            else delete current.apiConfigId;
+            const hasValue = Object.values(current).some(value => (Array.isArray(value) ? value.length > 0 : Boolean(value)));
+            if (hasValue) appDefaults.moments = current;
+            else delete appDefaults.moments;
+            saveBindingConfig({ ...config, appDefaults });
+            setMomentsApiTick(v => v + 1);
+        } catch { /* 配置读写失败就不动，保持原值 */ }
+    };
     const [headerScrolled, setHeaderScrolled] = useState(false);
     const [visiblePostCount, setVisiblePostCount] = useState(MOMENTS_INITIAL_POST_COUNT);
     const [activeComposer, setActiveComposer] = useState<ActiveMomentComposer | null>(null);
@@ -383,19 +409,34 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
             title="动态"
             onBack={onCloseApp}
             rightAction={
-                <button
-                    onClick={() => setShowCompose(true)}
-                    className="page-back-btn"
-                    title="发布朋友圈"
-                    type="button"
-                    aria-label="发布朋友圈"
-                >
-                    <svg width={22} height={22} viewBox="0 0 24 24" fill="none" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" stroke="currentColor">
-                        <rect x="2" y="6" width="20" height="14" rx="2" />
-                        <circle cx="12" cy="13" r="4" />
-                        <path d="M8 6l1-3h6l1 3" />
-                    </svg>
-                </button>
+                <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                    <button
+                        onClick={() => setShowMomentsSettings(true)}
+                        className="page-back-btn"
+                        title="朋友圈设置"
+                        type="button"
+                        aria-label="朋友圈设置"
+                    >
+                        <svg width={22} height={22} viewBox="0 0 24 24" fill="none" strokeWidth={1.8} strokeLinecap="round" stroke="currentColor">
+                            <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+                            <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+                            <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+                        </svg>
+                    </button>
+                    <button
+                        onClick={() => setShowCompose(true)}
+                        className="page-back-btn"
+                        title="发布朋友圈"
+                        type="button"
+                        aria-label="发布朋友圈"
+                    >
+                        <svg width={22} height={22} viewBox="0 0 24 24" fill="none" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" stroke="currentColor">
+                            <rect x="2" y="6" width="20" height="14" rx="2" />
+                            <circle cx="12" cy="13" r="4" />
+                            <path d="M8 6l1-3h6l1 3" />
+                        </svg>
+                    </button>
+                </div>
             }
             className={`moments-feed-page ${headerScrolled ? "is-scrolled" : ""} ${activeComposer ? "has-comment-modal" : ""}`}
             bodyRef={scrollRef}
@@ -611,6 +652,44 @@ export function MomentsFeed({ onCloseApp }: MomentsFeedProps) {
                             className="ui-btn ui-btn-ghost ui-btn-bordered-ghost w-full mt-3"
                             onClick={() => { setShowNotifModal(false); saveMomentsLastSeen(); setUnreadNotifs([]); }}
                         >知道了</button>
+                    </div>
+                </div>
+            )}
+
+            {/* 朋友圈设置：朋友圈专用 API（写的就是配置绑定里「应用 → 朋友圈」那一项） */}
+            {showMomentsSettings && (
+                <div className="modal-overlay" onClick={() => setShowMomentsSettings(false)}>
+                    <div className="modal-dialog" onClick={e => e.stopPropagation()} style={{ maxHeight: "70vh", overflow: "auto" }}>
+                        <div className="ts-16 font-semibold text-center text-[var(--c-text)] mb-1">朋友圈设置</div>
+                        <div className="ts-11 text-center text-[var(--c-icon)] mb-3">发帖、评论、点赞回复都走这一条；设了它压过「人物 API」</div>
+                        <div className="flex flex-col gap-1">
+                            <button
+                                className="ui-btn ui-btn-ghost ui-btn-bordered-ghost w-full"
+                                style={{ justifyContent: "space-between", opacity: momentsApiConfigId ? 1 : 0.65 }}
+                                onClick={() => saveMomentsApi(undefined)}
+                            >
+                                <span>跟随上级（人物 → 默认）</span>
+                                <span className="ts-11">{momentsApiConfigId ? "" : "当前"}</span>
+                            </button>
+                            {momentsApiConfigs.map(item => (
+                                <button
+                                    key={item.id}
+                                    className="ui-btn ui-btn-ghost ui-btn-bordered-ghost w-full"
+                                    style={{ justifyContent: "space-between", opacity: momentsApiConfigId === item.id ? 1 : 0.65 }}
+                                    onClick={() => saveMomentsApi(item.id)}
+                                >
+                                    <span className="truncate">{item.name || "未命名 API"}</span>
+                                    <span className="ts-11 shrink-0">{momentsApiConfigId === item.id ? "当前" : ""}</span>
+                                </button>
+                            ))}
+                        </div>
+                        <div className="ts-10 text-[var(--c-icon)] mt-3 leading-relaxed">
+                            优先级：朋友圈专用 API &gt; 人物 API &gt; 默认 API。和「设置 → 配置绑定 → 应用 → 朋友圈」是同一个值。
+                        </div>
+                        <button
+                            className="ui-btn ui-btn-primary w-full mt-3"
+                            onClick={() => setShowMomentsSettings(false)}
+                        >完成</button>
                     </div>
                 </div>
             )}

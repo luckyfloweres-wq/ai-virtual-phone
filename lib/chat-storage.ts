@@ -78,6 +78,21 @@ export type ChatSession = {
      * 这样一份聊天可以线上用 A、线下用 B，互不干扰。
      */
     offlinePresetId?: string;
+    /**
+     * 本会话专用 API：优先级「本会话 > 角色×应用 > 应用 > 角色 > 全局」。
+     * 只影响这间聊天（群聊/围观群也各自一份），朋友圈、查手机等其它 App 不受影响。
+     */
+    apiConfigId?: string;
+    /**
+     * 本会话专用世界书（线上）：有值就整套替换上级（人物 / 应用 / 全局）的世界书清单。
+     * 空数组或未设置 = 跟随上级。
+     */
+    worldBookIds?: string[];
+    /**
+     * 本会话的「线下专用世界书」：只在线下模式生效，有值压过 worldBookIds；
+     * 空值 = 跟随线上那份。
+     */
+    offlineWorldBookIds?: string[];
     // Group chat fields
     isGroup?: boolean;
     groupName?: string;
@@ -300,6 +315,21 @@ export function getMaxToolRounds(): number {
 export function isSessionStreamingEnabled(session: Pick<ChatSession, "streamOnline" | "streamOffline"> | null | undefined, online: boolean): boolean {
     if (!session) return false;
     return online ? session.streamOnline === true : session.streamOffline === true;
+}
+
+/**
+ * 本会话真正生效的世界书清单（线上 / 线下各一份，线下没设就跟线上）。
+ * 返回 undefined = 本会话没设，交给上级（角色 / 应用 / 全局）决定。
+ */
+export function resolveSessionWorldBookIds(
+    session: Pick<ChatSession, "worldBookIds" | "offlineWorldBookIds"> | null | undefined,
+    offline: boolean,
+): string[] | undefined {
+    const online = session?.worldBookIds?.length ? session.worldBookIds : undefined;
+    if (!offline) return online ? [...online] : undefined;
+    const offlineIds = session?.offlineWorldBookIds?.length ? session.offlineWorldBookIds : undefined;
+    if (offlineIds) return [...offlineIds];
+    return online ? [...online] : undefined;
 }
 
 export const CHAT_APP_SETTINGS_UPDATED_EVENT = "chat-app-settings-updated";
