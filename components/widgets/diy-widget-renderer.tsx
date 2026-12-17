@@ -1,5 +1,13 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback, useSyncExternalStore } from "react";
 import type { WidgetInstance, DIYWidgetTemplate } from "@/lib/widget-types";
+import { useMusicPlayerOptional } from "@/lib/music-context";
+import {
+  getHostAudioSnapshot,
+  stopHostAudioByKey,
+  subscribeHostAudio,
+  toggleHostAudio,
+  type HostAudioSession,
+} from "@/lib/host-audio";
 import { getThemeAssetMap } from "@/lib/theme-storage";
 
 type Props = {
@@ -458,13 +466,151 @@ function DIYCodeWidgetFrame({ widget, template, onConfigChange }: Omit<Props, "p
     }, "*");
   }, [widget.id, widget.config]);
 
+  // ── 音乐通道：代码组件可以显示/控制「现在在放什么」──
+  // 两条来源：
+  //  1) 宿主代播声道（lib/host-audio）：浮云这类 APP 自己放歌走的就是它，
+  //     关掉 APP 声音还在，所以它才是「桌面正在播的」。
+  //  2) 音乐 App 的全局播放器（MusicProvider）：本地曲库/网易云那条。
+  // iframe 是 sandbox="allow-scripts"（不透明源），拿不到宿主的 <audio>，
+  // 所以动作走 postMessage 回宿主执行，再把状态推回组件自己画。
+  const music = useMusicPlayerOptional();
+  const audioSnapshot = useSyncExternalStore(subscribeHostAudio, getHostAudioSnapshot, getHostAudioSnapshot);
+  const musicRef = useRef(music);
+  musicRef.current = music;
+  const audioRef = useRef<HostAudioSession | null>(null);
+
+  const audioSessions = audioSnapshot.sessions;
+  let activeAudio: HostAudioSession | null = null;
+  if (audioSessions.length > 0) {
+    activeAudio = audioSessions.find(s => s.playing) || audioSessions[0];
+  }
+  audioRef.current = activeAudio;
+
+  const sendMusicState = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const m = musicRef.current;
+    const audio = audioRef.current;
+    const track = m?.currentTrack ?? null;
+    let state: Record<string, unknown>;
+    if (audio) {
+      state = {
+        hasHost: true,
+        source: "app",
+        appName: audio.appName,
+        hasTrack: true,
+        title: audio.title || audio.appName,
+        artist: audio.appName,
+        cover: audio.iconUrl || "",
+        playing: audio.playing,
+        time: audio.currentTime || 0,
+        duration: audio.duration || 0,
+        canNext: false,
+      };
+    } else {
+      state = {
+        hasHost: !!m,
+        source: "music",
+        appName: "",
+        hasTrack: !!track,
+        title: track?.title || "",
+        artist: track?.artist || "",
+        cover: track?.coverUrl || "",
+        playing: !!m?.isPlaying,
+        time: m?.currentTime || 0,
+        duration: m?.duration || 0,
+        canNext: true,
+      };
+    }
+    win.postMessage({
+      source: `${CODE_WIDGET_BRIDGE_SOURCE}-host`,
+      type: "musicState",
+      widgetId: widget.id,
+      state,
+    }, "*");
+  }, [widget.id]);
+
+  const musicKey = [
+    activeAudio ? `a:${activeAudio.key}:${activeAudio.title}` : "a:-",
+    music ? "1" : "0",
+    music?.currentTrack?.id || "",
+    music?.currentTrack?.title || "",
+    music?.currentTrack?.coverUrl || "",
+    music?.isPlaying ? "p" : "s",
+    Math.round(music?.duration || 0),
+  ].join("|");
+
+  useEffect(() => {
+    sendMusicState();
+  }, [musicKey, sendMusicState]);
+
+  // 播放中每 900ms 推一次当前时间，让组件里的进度条跟着走（组件自己还会插值）
+  useEffect(() => {
+    if (!activeAudio?.playing && !music?.isPlaying) return;
+    const timer = window.setInterval(sendMusicState, 900);
+    return () => window.clearInterval(timer);
+  }, [activeAudio?.playing, music?.isPlaying, sendMusicState]);
+
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       const data = event.data;
       if (!isPlainObject(data)) return;
-      if (data.source !== CODE_WIDGET_BRIDGE_SOURCE || data.type !== "saveConfig") return;
+      if (data.source !== CODE_WIDGET_BRIDGE_SOURCE) return;
       if (data.widgetId !== widget.id) return;
       if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) return;
+
+      if (data.type === "music") {
+        const m = musicRef.current;
+        const audio = audioRef.current;
+        const action = typeof data.action === "string" ? data.action : "";
+        if (action === "hello" || action === "refresh") {
+          sendMusicState();
+          return;
+        }
+        try {
+          switch (action) {
+            case "toggle":
+              if (audio) toggleHostAudio(audio.key);
+              else if (m?.isPlaying) m?.pause();
+              else if (m?.currentTrack) m?.resume();
+              break;
+            case "play":
+              if (audio) { if (!audio.playing) toggleHostAudio(audio.key); }
+              else if (m?.currentTrack) m?.resume();
+              break;
+            case "pause":
+              if (audio) { if (audio.playing) toggleHostAudio(audio.key); }
+              else m?.pause();
+              break;
+            case "stop":
+              if (audio) stopHostAudioByKey(audio.key);
+              else m?.stop();
+              break;
+            case "next":
+              if (!audio) m?.next();
+              break;
+            case "prev":
+              if (!audio) m?.prev();
+              break;
+            case "seek": {
+              if (audio) break;              // 代播声道没有 seek 通道
+              const t = Number(data.time);
+              const max = Number.isFinite(m?.duration) ? m!.duration : 0;
+              if (m && Number.isFinite(t)) m.seek(Math.max(0, Math.min(t, max || t)));
+              break;
+            }
+            case "open":
+              if (!audio) m?.openFullPlayer();
+              break;
+            default:
+              break;
+          }
+        } catch { /* 播放器偶发失败不影响组件本身 */ }
+        window.setTimeout(sendMusicState, 120);
+        return;
+      }
+
+      if (data.type !== "saveConfig") return;
       const patch = sanitizeWidgetConfigPatch(data.patch);
       if (Object.keys(patch).length === 0) return;
       onConfigChange?.(widget.id, patch);
@@ -472,7 +618,7 @@ function DIYCodeWidgetFrame({ widget, template, onConfigChange }: Omit<Props, "p
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [onConfigChange, widget.id]);
+  }, [onConfigChange, widget.id, sendMusicState]);
 
   return (
     <div className="w-full h-full relative rounded-[18px] overflow-hidden" style={{ pointerEvents: 'auto' }}>
